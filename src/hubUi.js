@@ -21,11 +21,13 @@ function onTap(e, fn) {
   })
 }
 
+// Free-for-All is the main mode: first, drawn as the big hero card, and Enter's pick while it is online.
 const MODES = [
+  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: true, blurb: 'Real players · drop in any time · respawn when destroyed' },
   { id: 'duel', name: 'Duel', icon: '⚔️', live: true, unit: 'Duel' },
   { id: 'botHunt', name: 'Bot Hunt', icon: '🤖', live: true, unit: 'Stage' },
-  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: true, blurb: 'Drop in any time · respawn when destroyed' },
 ]
+const LIVE_EVERY_MS = 1000 // the hero card's live line refreshes this often while the picker is open
 
 export function createHubUi({ onInteract, onLeaderboard } = {}) {
   const root = el('div', 'hubui')
@@ -44,10 +46,13 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
   let pickerHandlers = null
   let pickLevel = 1 // the duel level chosen on the Duel card
   let stepLevel = null
+  let enterPick = 'duel' // Enter's mode: Free-for-All while it is online, else Duel
+  let liveTimer = 0
+  const stopLive = () => (clearInterval(liveTimer), (liveTimer = 0))
   onTap(picker.querySelector('.back'), () => pickerHandlers?.onClose())
   window.addEventListener('keydown', (e) => {
     if (e.repeat || picker.classList.contains('hidden')) return
-    if (e.code === 'Enter' || e.code === 'NumpadEnter') pickerHandlers?.onPick('duel', false, pickLevel)
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') pickerHandlers?.onPick(enterPick, false, enterPick === 'duel' ? pickLevel : 0)
     else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') stepLevel?.(e.code === 'ArrowLeft' ? -1 : 1)
     else if (e.code === 'Backspace') pickerHandlers?.onClose()
   })
@@ -153,21 +158,37 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
     // stepper (1..top, starts at top; arrow keys too) for replaying easier duels.
     openModes(info, handlers) {
       pickerHandlers = handlers
+      stopLive()
+      enterPick = info.modes?.ffa?.online ? 'ffa' : 'duel'
       const modes = picker.querySelector('.modes')
       modes.innerHTML = ''
       for (const m of MODES) {
         const card = el('div', `mode${m.live ? '' : ' locked'}`)
         const mi = info.modes?.[m.id]
         if (m.id === 'ffa' && mi) {
-          // Free-for-All: no levels; this Hub room's arena, whoever is in it. Needs the game server.
-          card.innerHTML = `<div class="icon">${m.icon}</div><div class="name outlined">${m.name}</div><div class="blurb">${m.blurb}</div><div class="power even"><span class="you"></span><span class="foe"></span></div><div class="reward"></div><button class="play tap" type="button"></button>`
+          // Free-for-All, the hero card: no levels; this Hub room's arena, whoever is in it. Needs the game server.
+          card.className = 'mode hero'
+          card.innerHTML = `<div class="tags"><span class="live">LIVE</span><span class="main">⭐ Main mode</span></div><div class="icon">${m.icon}</div><div class="name outlined">${m.name}</div><div class="blurb">${m.blurb}</div><div class="arena"><span class="count"></span><span class="leader"></span></div><div class="power even"><span class="you"></span><span class="foe">Fight real tanks</span></div><div class="reward"></div><button class="play tap" type="button"></button>`
           card.querySelector('.you').textContent = `You ⚡${formatCoins(info.yourPower)}`
-          card.querySelector('.foe').textContent = mi.players ? `${mi.players} in the arena` : 'Arena empty: be first!'
-          card.querySelector('.reward').innerHTML = `<b>${formatCoins(mi.killReward)}</b> coins per kill · <b>+1 Win</b> every ${FFA.pay.winEvery} kills`
+          card.querySelector('.reward').innerHTML = `<b>${formatCoins(mi.killReward)}</b> coins per kill · streak bonuses · <b>+1 Win</b> every ${FFA.pay.winEvery} kills`
           const play = card.querySelector('.play')
-          play.textContent = mi.online ? 'Play' : 'Offline'
+          play.textContent = mi.online ? 'Play now' : 'Offline'
           play.disabled = !mi.online
-          if (!mi.online) card.querySelector('.blurb').textContent = 'Needs the game server: try again in a moment'
+          card.classList.toggle('offline', !mi.online)
+          if (!mi.online) {
+            card.querySelector('.blurb').textContent = 'Needs the game server: try again in a moment'
+            card.querySelector('.live').textContent = 'OFFLINE'
+          }
+          const count = card.querySelector('.count')
+          const leader = card.querySelector('.leader')
+          const showLive = (tick) => {
+            if (tick && picker.classList.contains('hidden')) return stopLive() // closed some other way
+            const l = mi.live?.() ?? { players: 0, leader: null }
+            count.textContent = !mi.online ? '' : l.players ? `🟢 ${l.players} ${l.players === 1 ? 'tank' : 'tanks'} fighting now` : 'Arena empty: claim the crown!'
+            leader.textContent = mi.online && l.leader ? `👑 ${l.leader.name} · ${l.leader.kills} ${l.leader.kills === 1 ? 'kill' : 'kills'}` : '' // player-chosen name: text only
+          }
+          showLive()
+          if (mi.online && mi.live) liveTimer = setInterval(() => showLive(true), LIVE_EVERY_MS)
           onTap(play, (ev) => mi.online && handlers.onPick(m.id, ev.pointerType === 'mouse', 0))
         } else if (m.live && mi) {
           // A level / stage stepper (1..top, starts at top; the arrow keys step the Duel card).
@@ -209,6 +230,7 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
       document.exitPointerLock?.() // the player needs the cursor here
     },
     closeModes() {
+      stopLive()
       picker.classList.add('hidden')
       pickerHandlers = null
     },

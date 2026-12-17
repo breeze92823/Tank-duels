@@ -11,7 +11,7 @@ import { BOSS, HUNT } from './config.js'
 import { duelReward, huntReward } from './economy.js'
 import { isTouchUi } from './touch.js'
 import { ffaKillReward } from './ffa.js'
-import { ffaCount } from './net.js'
+import { ffaLive } from './net.js'
 
 // shop: the stall shop (shop.js); onStallOpen(zone, viaPointer) opens it.
 // range: the Test Range (range.js); onRangeEnter / onRangeExit set up and undo its panel and Try.
@@ -139,7 +139,7 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
                   return { enemies: `${h.count} tanks in ${h.waves.length} waves`, boss: h.boss, enemyPower: h.power, reward: huntReward(S), stars: game.profile?.data.hunt.stars[S] ?? 0 }
                 },
               },
-              ffa: { online: game.ffa.online(), players: ffaCount(), killReward: ffaKillReward(game.nextLevel) },
+              ffa: { online: game.ffa.online(), live: ffaLive, killReward: ffaKillReward(game.nextLevel) },
             },
           },
           {

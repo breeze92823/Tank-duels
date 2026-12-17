@@ -89,6 +89,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard, de
   const brains = new Map()
   const engines = new Map([[player, audio.createEngine(true)]])
   for (const t of botTanks) engines.set(t, audio.createEngine(false))
+  const engineExtra = { turret: 0, turn: 0 } // reused each frame: turret motor + track squeal inputs
 
   // --- Events -> fx / audio / hud ---------------------------------------------------
   const _p = new Vector3()
@@ -565,7 +566,9 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard, de
       for (const t of tanks) {
         if (!t.active) continue
         const v = t.body.linvel()
-        engines.get(t)?.update(realDt, t.throttle, Math.hypot(v.x, v.z), t.boostT > 0, t.isPlayer ? null : t.body.translation(), t.alive)
+        engineExtra.turret = t.turretYaw
+        engineExtra.turn = t.body.angvel().y
+        engines.get(t)?.update(realDt, t.throttle, Math.hypot(v.x, v.z), t.boostT > 0, t.isPlayer ? null : t.body.translation(), t.alive, engineExtra)
       }
 
       if (state.mode !== 'ffa') hud.setFfa(null)

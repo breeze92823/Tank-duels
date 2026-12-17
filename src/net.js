@@ -236,15 +236,21 @@ export const canPlayOnline = () => canConnect()
 
 // Free-for-All runs inside the world room (its `ffa` roster and `ffa*` messages; ffa.js): Bloxity's
 // matchmaker pins each player to one room, so a second room's join never completes on hosting.
-// How many others in this Hub room are in its Free-for-All arena now.
-export function ffaCount() {
-  let n = 0
+// The Launch Pad's live line for the Free-for-All card: how many others are in this Hub room's arena
+// and who leads by kills ({ name, kills } or null while nobody has a kill). Names are player-chosen: text only.
+export function ffaLive() {
+  let players = 0
+  let leader = null
   try {
-    net.room?.state?.ffa?.forEach((_, sid) => sid !== net.room.sessionId && n++)
+    net.room?.state?.ffa?.forEach((p, sid) => {
+      if (sid === net.room.sessionId) return
+      players++
+      if (p.kills > 0 && (!leader || p.kills > leader.kills)) leader = { name: p.username || 'Tank', kills: p.kills }
+    })
   } catch {
     // No roster yet.
   }
-  return n
+  return { players, leader }
 }
 
 // Starts the link. Resolves once the server's save has been applied, or after NET.loadWait seconds

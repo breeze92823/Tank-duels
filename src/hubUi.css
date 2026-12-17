@@ -116,8 +116,11 @@
 .hub-modal .modes {
   width: 100%;
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(2, 1fr); /* the Free-for-All hero across the top, Duel + Bot Hunt under it */
   gap: clamp(8px, 1.6vmin, 14px);
+}
+@media (max-width: 520px) {
+  .hub-modal .modes { grid-template-columns: 1fr; }
 }
 .hub-modal .mode {
   display: flex;
@@ -213,9 +216,102 @@
 .hub-modal .back:active {
   transform: translateY(3px);
 }
-/* Short landscape phones: one tight row. */
+/* Free-for-All, the main mode: a big glowing hero card. */
+.hub-modal .mode.hero {
+  grid-column: 1 / -1;
+  gap: 8px;
+  border: 3px solid #ff8a3d;
+  background: radial-gradient(120% 140% at 50% 0%, rgba(255, 120, 50, 0.34), rgba(255, 60, 60, 0.12) 55%, rgba(255, 255, 255, 0.06));
+  animation: hero-glow 2.2s ease-in-out infinite;
+}
+.hub-modal .mode.hero .icon { font-size: clamp(36px, 8vmin, 64px); }
+.hub-modal .mode.hero .name {
+  font-size: clamp(24px, 4.6vmin, 38px);
+  color: #ffd23f;
+}
+.hub-modal .mode.hero .tags {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.hub-modal .mode.hero .tags span {
+  padding: 3px 10px;
+  border-radius: 999px;
+  font-weight: 700;
+  font-size: clamp(11px, 1.8vmin, 14px);
+  letter-spacing: 0.04em;
+}
+.hub-modal .mode.hero .live {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #e8333a;
+  color: #fff;
+}
+.hub-modal .mode.hero .live::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #fff;
+  animation: live-dot 1s ease-in-out infinite;
+}
+.hub-modal .mode.hero .main {
+  background: rgba(255, 210, 63, 0.18);
+  border: 1px solid rgba(255, 210, 63, 0.7);
+  color: #ffe66b;
+}
+.hub-modal .mode.hero .arena {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 4px 14px;
+  font-weight: 700;
+  font-size: clamp(14px, 2.3vmin, 18px);
+}
+.hub-modal .mode.hero .arena span:empty { display: none; }
+.hub-modal .mode.hero .leader {
+  color: #ffd23f;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hub-modal .mode.hero .play {
+  min-height: 56px;
+  max-width: 420px;
+  font-size: clamp(20px, 3.4vmin, 28px);
+  background: linear-gradient(#ffb04a, #ff6a1f);
+  box-shadow: 0 5px 0 #a3360a;
+  color: #fff;
+  text-shadow: 0 2px 0 rgba(0, 0, 0, 0.3);
+}
+.hub-modal .mode.hero.offline {
+  animation: none;
+  border-color: rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.06);
+}
+.hub-modal .mode.hero.offline .live { background: rgba(255, 255, 255, 0.2); }
+.hub-modal .mode.hero.offline .live::before { animation: none; opacity: 0.5; }
+@keyframes hero-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(255, 138, 61, 0.0), 0 0 14px rgba(255, 138, 61, 0.35); }
+  50% { box-shadow: 0 0 0 3px rgba(255, 138, 61, 0.25), 0 0 26px rgba(255, 138, 61, 0.6); }
+}
+@keyframes live-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.25; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-modal .mode.hero, .hub-modal .mode.hero .live::before { animation: none; }
+}
+/* Short landscape phones: one tight row (the hero first and widest). */
 @media (max-height: 430px) {
-  .hub-modal .modes { grid-template-columns: repeat(3, 1fr); }
+  .hub-modal .modes { grid-template-columns: 1.4fr 1fr 1fr; }
+  .hub-modal .mode.hero { grid-column: auto; gap: 3px; }
+  .hub-modal .mode.hero .icon { font-size: 26px; }
+  .hub-modal .mode.hero .name { font-size: 22px; }
+  .hub-modal .mode.hero .play { min-height: 44px; font-size: 18px; }
   .hub-modal .mode { gap: 3px; padding: 8px; }
   .hub-modal .mode .icon { font-size: 26px; }
   .hub-modal .card { gap: 6px; padding: 10px; }

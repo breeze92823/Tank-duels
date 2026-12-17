@@ -62,6 +62,64 @@ function init() {
   reverbSend.connect(convolver)
   convolver.connect(master)
   noiseBuffer = makeNoise()
+  // Engines run through their own bus so big shots can duck them for a beat:
+  // the gun feels louder when the diesel drops out under it.
+  engineBus = ctx.createGain()
+  engineBus.connect(sfxBus)
+  softClip = makeShaperCurve(2.2)
+  hardClip = makeShaperCurve(5)
+  dieselWave = makeDieselWave()
+}
+
+let engineBus = null
+let softClip = null
+let hardClip = null
+let dieselWave = null
+
+// tanh saturation: adds grit and weight without the volume running away.
+function makeShaperCurve(drive) {
+  const n = 1024
+  const c = new Float32Array(n)
+  const k = Math.tanh(drive)
+  for (let i = 0; i < n; i++) {
+    const x = (i / (n - 1)) * 2 - 1
+    c[i] = Math.tanh(x * drive) / k
+  }
+  return c
+}
+
+// A diesel's firing pulse: a narrow pressure spike per combustion, with the
+// highs rolled off. Played at the firing rate it gives the "chug" a saw can't.
+function makeDieselWave() {
+  const N = 40
+  const real = new Float32Array(N)
+  const imag = new Float32Array(N)
+  const duty = 0.16
+  for (let n = 1; n < N; n++) {
+    real[n] = (Math.sin(Math.PI * n * duty) / (Math.PI * n)) * Math.exp(-n / 16)
+    // A touch of uneven second order: real engines never fire perfectly evenly.
+    imag[n] = n % 2 === 0 ? 0.04 / n : 0
+  }
+  return ctx.createPeriodicWave(real, imag)
+}
+
+function shaper(curve) {
+  const s = ctx.createWaveShaper()
+  s.curve = curve
+  s.oversample = '2x'
+  return s
+}
+
+// Pull the engines down for a moment (a shot going off, a nearby blast).
+export function duckEngines(depth = 0.4, hold = 0.06, recover = 0.6) {
+  if (!ready() || !engineBus) return
+  const t = ctx.currentTime
+  const g = engineBus.gain
+  g.cancelScheduledValues(t)
+  g.setValueAtTime(Math.max(0.05, g.value), t)
+  g.linearRampToValueAtTime(depth, t + 0.015)
+  g.setValueAtTime(depth, t + 0.015 + hold)
+  g.setTargetAtTime(1, t + 0.015 + hold, recover / 3)
 }
 
 // Ad breaks (Boxity): silence everything while an ad plays over the game.
@@ -194,17 +252,46 @@ function amp(src, out, t, peak, attack, decay) {
 }
 
 // --- Sound effects --------------------------------------------------------------------
-// The tank gun: sub thump + sharp crack + rolling body + a ringing breech.
+// The tank gun, in layers: a hard transient snap, a saturated sub boom you feel,
+// a blast crack, a rolling body that darkens as it dies away, then (own gun) the
+// breech slamming open and the spent case ringing on the turret floor.
 export function cannonFire(pos, own = false) {
   if (!ready()) return
-  const v = voice(own ? null : pos, { gain: own ? 1 : 1.2, reverb: 1.2, range: 220 })
+  const v = voice(own ? null : pos, { gain: own ? 1 : 1.2, reverb: 1.3, range: 230 })
   if (!v) return
   const { input: out, time: t } = v
-  amp(osc('sine', t, 0.6, 140, 38, 0.35), out, t, 1.1, 0.004, 0.55)
-  amp(osc('triangle', t, 0.25, 260, 70, 0.2), out, t, 0.35, 0.002, 0.22)
-  amp(filtered(noiseSrc(t, 0.12), 'highpass', 1800), out, t, 0.7, 0.001, 0.09)
-  amp(filtered(noiseSrc(t, 1.2, 0.7), 'lowpass', 900, 0.5), out, t, 0.9, 0.006, 1.1)
-  amp(filtered(noiseSrc(t, 0.5), 'bandpass', 3200, 6), out, t + 0.02, 0.08, 0.005, 0.4)
+  if (own) duckEngines(0.25, 0.08, 0.9)
+  // Snap: the very first millisecond of the shot.
+  amp(filtered(noiseSrc(t, 0.03, 1.6), 'highpass', 4000), out, t, 0.9, 0.0005, 0.02)
+  // Sub boom pushed through a saturator: chest punch, not just bass.
+  const boomSat = shaper(hardClip)
+  boomSat.connect(out)
+  const boom = ctx.createGain()
+  boom.connect(boomSat)
+  amp(osc('sine', t, 0.8, 120, 30, 0.45), boom, t, 1.1, 0.003, 0.7)
+  amp(osc('triangle', t, 0.3, 220, 55, 0.22), boom, t, 0.4, 0.002, 0.25)
+  // Blast crack.
+  amp(filtered(noiseSrc(t, 0.12, 1.1), 'bandpass', 1300, 0.9), out, t, 0.9, 0.001, 0.1)
+  // Rolling body whose highs fall away (like it is rolling off over the arena).
+  const body = filtered(noiseSrc(t, 1.6, 0.65), 'lowpass', 1800, 0.5)
+  body.frequency.setValueAtTime(1800, t)
+  body.frequency.exponentialRampToValueAtTime(160, t + 1.5)
+  amp(body, out, t, 1, 0.005, 1.5)
+  // Ring of the barrel.
+  amp(filtered(noiseSrc(t, 0.6), 'bandpass', 3100, 7), out, t + 0.02, 0.08, 0.005, 0.45)
+  if (!own) return
+  // Breech: the block drops, the case kicks out, the block slams home.
+  const tb = t + 0.16
+  amp(filtered(noiseSrc(tb, 0.07), 'bandpass', 1900, 5), out, tb, 0.35, 0.001, 0.06)
+  amp(osc('square', tb, 0.06, 180, 120, 0.05), into(out, 'lowpass', 1400), tb, 0.18, 0.001, 0.05)
+  // Spent case: two bright bounces of a brass tube.
+  for (const [dt, g] of [
+    [0.42, 0.13],
+    [0.6, 0.06],
+  ]) {
+    const tc = t + dt
+    for (const f of [2650, 4120, 5900]) amp(osc('sine', tc, 0.35, f * (0.98 + Math.random() * 0.04)), out, tc, g, 0.001, 0.3)
+  }
 }
 
 // --- Main-gun sidegrades (Phase 2 milestone 3) -------------------------------------------
@@ -405,6 +492,8 @@ export function explosion(pos, big = false) {
   const v = voice(pos, { gain: big ? 1.5 : 1.1, reverb: 1.4, range: big ? 280 : 200 })
   if (!v) return
   const { input: out, time: t } = v
+  const near = Math.hypot(pos.x - listener.x, pos.z - listener.z)
+  if (near < 30) duckEngines(big ? 0.3 : 0.55, 0.05, 0.9)
   const dur = big ? 2.6 : 1.8
   const lp = filtered(noiseSrc(t, dur, 0.6), 'lowpass', 1400, 0.4)
   lp.frequency.setValueAtTime(1600, t)
@@ -469,8 +558,16 @@ export function hitConfirm(kill = false) {
   if (!ready()) return
   const v = voice(null, { gain: 0.35, reverb: 0.2 })
   const { input: out, time: t } = v
+  // A meaty thunk under the tick, so every hit lands with weight.
+  amp(osc('sine', t, 0.12, 190, 70, 0.1), out, t, 0.6, 0.001, 0.1)
   amp(osc('square', t, 0.1, kill ? 1320 : 1760), into(out, 'lowpass', 5000), t, 0.25, 0.001, 0.08)
-  if (kill) amp(osc('triangle', t + 0.08, 0.35, 1760, 2640, 0.2), out, t + 0.08, 0.35, 0.002, 0.3)
+  if (kill) {
+    // Kill: a low boom and a bright rising two-note sting.
+    amp(osc('sine', t, 0.5, 110, 40, 0.4), out, t, 0.7, 0.003, 0.45)
+    amp(osc('triangle', t + 0.07, 0.35, 1320, 1760, 0.05), out, t + 0.07, 0.3, 0.002, 0.2)
+    amp(osc('triangle', t + 0.15, 0.45, 1760, 2640, 0.25), out, t + 0.15, 0.35, 0.002, 0.4)
+    amp(osc('sine', t + 0.15, 0.45, 3520), out, t + 0.15, 0.08, 0.002, 0.35)
+  }
 }
 
 // Breech reloading: latch, slide, lock.
@@ -637,114 +734,268 @@ export function click() {
 }
 
 // --- Engine: one continuous voice per tank ------------------------------------------------
-// Two detuned saws + a sub square through a lowpass that opens with RPM, a noise
-// rumble, and a track clatter (noise gated at a rate that follows ground speed).
+// A tank is mostly its diesel and its tracks, so this is the sound players live with:
+// - Diesel: a firing-pulse oscillator (PeriodicWave) at the firing rate, a half-order
+//   pulse for the lumpy V-engine lope and a sub, saturated and through a lowpass that
+//   opens with RPM and load. Exhaust chug = low noise pumped by the firing pulse.
+// - Gears: RPM climbs through each of 4 gears and drops at every shift with a
+//   gearbox clunk and a turbo blow-off chuff; letting off at high RPM chuffs too.
+// - Turbo: a whistle that rises with RPM and load and screams on boost.
+// - Tracks: separate link clanks at a rate that follows ground speed (left / right
+//   alternate), a rolling grind under them, and a squeal when the hull pivots.
+// - Turret: an electric traverse motor whine while the turret is turning.
+const GEARS = [0, 0.18, 0.4, 0.66, 1] // fraction of top speed where each gear ends
+const TOP_SPEED = 14
+const clamp01 = (x) => (x < 0 ? 0 : x > 1 ? 1 : x)
+
 export function createEngine(own) {
   let nodes = null
   let rpm = 0
+  let load = 0
+  let gear = 0
+  let clankPhase = 0
+  let clankSide = 0
+  let lastYaw = null
+  let lastThrottle = 0
+  let chuffAt = 0
+  let shiftAt = 0
+
+  function gainNode(v, dest) {
+    const g = ctx.createGain()
+    g.gain.value = v
+    if (dest) g.connect(dest)
+    return g
+  }
+  function loopNoise(rate = 1) {
+    const s = ctx.createBufferSource()
+    s.buffer = noiseBuffer
+    s.loop = true
+    s.playbackRate.value = rate
+    return s
+  }
+
   function build() {
     if (!ready() || nodes) return
     const t = ctx.currentTime
-    const out = ctx.createGain()
-    out.gain.value = 0
-    const pan = ctx.createStereoPanner()
+    const out = gainNode(0)
     const air = ctx.createBiquadFilter()
     air.type = 'lowpass'
     air.frequency.value = 20000
+    const pan = ctx.createStereoPanner()
     out.connect(air)
     air.connect(pan)
-    pan.connect(sfxBus)
-    const lp = ctx.createBiquadFilter()
-    lp.type = 'lowpass'
-    lp.frequency.value = 300
-    lp.Q.value = 2
-    lp.connect(out)
-    const o1 = ctx.createOscillator()
-    o1.type = 'sawtooth'
-    const o2 = ctx.createOscillator()
-    o2.type = 'sawtooth'
-    o2.detune.value = 18
+    pan.connect(engineBus)
+
+    // Diesel core: pulses -> drive -> saturator -> lowpass -> out.
+    const coreLp = ctx.createBiquadFilter()
+    coreLp.type = 'lowpass'
+    coreLp.frequency.value = 300
+    coreLp.Q.value = 1.1
+    const coreG = gainNode(0.55, out)
+    coreLp.connect(coreG)
+    const sat = shaper(softClip)
+    sat.connect(coreLp)
+    const drive = gainNode(0.6, sat)
+    const fire = ctx.createOscillator()
+    fire.setPeriodicWave(dieselWave)
+    const fireG = gainNode(0.6, drive)
+    fire.connect(fireG)
+    const lope = ctx.createOscillator()
+    lope.setPeriodicWave(dieselWave)
+    const lopeG = gainNode(0.4, drive)
+    lope.connect(lopeG)
     const sub = ctx.createOscillator()
-    sub.type = 'square'
-    const og = ctx.createGain()
-    og.gain.value = 0.35
-    const sg = ctx.createGain()
-    sg.gain.value = 0.25
-    o1.connect(og)
-    o2.connect(og)
-    sub.connect(sg)
-    og.connect(lp)
-    sg.connect(lp)
-    // Firing-order lumpiness: AM at the firing frequency.
-    const lfo = ctx.createOscillator()
-    lfo.type = 'sine'
-    const lfoGain = ctx.createGain()
-    lfoGain.gain.value = 0.25
-    lfo.connect(lfoGain)
-    lfoGain.connect(og.gain)
-    const rumble = ctx.createBufferSource()
-    rumble.buffer = noiseBuffer
-    rumble.loop = true
-    const rlp = ctx.createBiquadFilter()
-    rlp.type = 'lowpass'
-    rlp.frequency.value = 160
-    const rg = ctx.createGain()
-    rg.gain.value = 0.35
-    rumble.connect(rlp)
-    rlp.connect(rg)
-    rg.connect(out)
-    // Track clatter.
-    const clat = ctx.createBufferSource()
-    clat.buffer = noiseBuffer
-    clat.loop = true
-    const cbp = ctx.createBiquadFilter()
-    cbp.type = 'bandpass'
-    cbp.frequency.value = 1400
-    cbp.Q.value = 1.2
-    const cg = ctx.createGain()
-    cg.gain.value = 0
-    const gate = ctx.createOscillator()
-    gate.type = 'square'
-    const gateGain = ctx.createGain()
-    gateGain.gain.value = 0
-    gate.connect(gateGain)
-    gateGain.connect(cg.gain)
-    clat.connect(cbp)
-    cbp.connect(cg)
-    cg.connect(out)
-    for (const s of [o1, o2, sub, lfo, rumble, clat, gate]) s.start(t)
-    nodes = { out, pan, air, lp, o1, o2, sub, lfo, gate, gateGain, cg, rg }
+    sub.type = 'sine'
+    const subG = gainNode(0.4, out)
+    sub.connect(subG)
+
+    // Exhaust chug: low noise whose level is pumped by the firing pulse.
+    const chugSrc = loopNoise(0.8)
+    const chugBp = ctx.createBiquadFilter()
+    chugBp.type = 'bandpass'
+    chugBp.frequency.value = 130
+    chugBp.Q.value = 0.8
+    const chug = gainNode(0, out)
+    chugSrc.connect(chugBp)
+    chugBp.connect(chug)
+    const chugMod = gainNode(0, chug.gain)
+    fire.connect(chugMod)
+
+    // Turbo whistle + intake hiss.
+    const turbo = ctx.createOscillator()
+    turbo.type = 'sine'
+    const turboG = gainNode(0, out)
+    turbo.connect(turboG)
+    const hissSrc = loopNoise(1.3)
+    const hissBp = ctx.createBiquadFilter()
+    hissBp.type = 'bandpass'
+    hissBp.frequency.value = 3800
+    hissBp.Q.value = 1.6
+    const hissG = gainNode(0, out)
+    hissSrc.connect(hissBp)
+    hissBp.connect(hissG)
+
+    // Tracks: rolling rumble + grind, pivot squeal.
+    const rollSrc = loopNoise(0.6)
+    const rollLp = ctx.createBiquadFilter()
+    rollLp.type = 'lowpass'
+    rollLp.frequency.value = 420
+    const rollG = gainNode(0, out)
+    rollSrc.connect(rollLp)
+    rollLp.connect(rollG)
+    const grindBp = ctx.createBiquadFilter()
+    grindBp.type = 'bandpass'
+    grindBp.frequency.value = 900
+    grindBp.Q.value = 1.4
+    const grindG = gainNode(0, out)
+    rollSrc.connect(grindBp)
+    grindBp.connect(grindG)
+    const squealSrc = loopNoise(1)
+    const squealBp = ctx.createBiquadFilter()
+    squealBp.type = 'bandpass'
+    squealBp.frequency.value = 2300
+    squealBp.Q.value = 9
+    const squealG = gainNode(0, out)
+    squealSrc.connect(squealBp)
+    squealBp.connect(squealG)
+
+    // Turret traverse motor.
+    const motor = ctx.createOscillator()
+    motor.type = 'sawtooth'
+    motor.frequency.value = 90
+    const motorBp = ctx.createBiquadFilter()
+    motorBp.type = 'bandpass'
+    motorBp.frequency.value = 650
+    motorBp.Q.value = 3
+    const motorG = gainNode(0, out)
+    motor.connect(motorBp)
+    motorBp.connect(motorG)
+
+    for (const s of [fire, lope, sub, chugSrc, turbo, hissSrc, rollSrc, squealSrc, motor]) s.start(t, s.buffer ? Math.random() * 1.5 : undefined)
+    nodes = { out, air, pan, coreLp, coreG, fire, lope, sub, subG, chugMod, turbo, turboG, hissG, rollG, grindG, squealBp, squealG, motor, motorG }
   }
+
+  // One track link slapping the drive sprocket / road wheel.
+  function clank(t, gain) {
+    clankSide ^= 1
+    const f = (clankSide ? 1650 : 2250) * (0.85 + Math.random() * 0.3)
+    amp(filtered(noiseSrc(t, 0.05), 'bandpass', f, 4), nodes.out, t, gain, 0.001, 0.035)
+    amp(osc('sine', t, 0.06, 150 + Math.random() * 50, 85, 0.05), nodes.out, t, gain * 0.55, 0.001, 0.045)
+  }
+  // Gear change: a gearbox clunk, then the turbo dumping its boost.
+  function shift(t, up) {
+    amp(osc('sine', t, 0.18, up ? 75 : 95, 45, 0.15), nodes.out, t, 0.55, 0.002, 0.16)
+    amp(filtered(noiseSrc(t, 0.08), 'bandpass', 650, 3), nodes.out, t, 0.3, 0.001, 0.07)
+    if (up) chuff(t + 0.03, 0.5)
+  }
+  // Blow-off valve: a short sweeping "pssh".
+  function chuff(t, g) {
+    const bp = filtered(noiseSrc(t, 0.4, 1.2), 'bandpass', 3200, 1.4)
+    bp.frequency.setValueAtTime(3400, t)
+    bp.frequency.exponentialRampToValueAtTime(1100, t + 0.32)
+    amp(bp, nodes.out, t, g * 0.45, 0.008, 0.32)
+  }
+
   return {
-    // throttle 0..1, speed m/s, boost bool, pos (null = own tank, centred)
-    update(dt, throttle, speed, boosting, pos, alive = true) {
+    // throttle -1..1, speed m/s, boost bool, pos (null = own tank, centred),
+    // extra: { turret: turret yaw (rad), turn: hull yaw rate (rad/s) }
+    update(dt, throttle, speed, boosting, pos, alive = true, extra = null) {
       if (!nodes) build()
       if (!nodes) return
-      if (!Number.isFinite(throttle + speed)) return
-      const target = alive ? Math.min(1, 0.12 + Math.abs(throttle) * 0.45 + speed / 16) * (boosting ? 1.25 : 1) : 0
-      rpm += (target - rpm) * Math.min(1, dt * (target > rpm ? 3 : 1.6))
+      if (!Number.isFinite(throttle + speed) || !(dt > 0)) return
       const t = ctx.currentTime
-      const f = 34 + rpm * 70
       const n = nodes
-      n.o1.frequency.setTargetAtTime(f, t, 0.05)
-      n.o2.frequency.setTargetAtTime(f * 1.01, t, 0.05)
-      n.sub.frequency.setTargetAtTime(f * 0.5, t, 0.05)
-      n.lfo.frequency.setTargetAtTime(f * 0.5, t, 0.05)
-      n.lp.frequency.setTargetAtTime(220 + rpm * 1100, t, 0.08)
-      n.gate.frequency.setTargetAtTime(2 + speed * 1.6, t, 0.05)
-      n.gateGain.gain.setTargetAtTime(Math.min(0.35, speed * 0.03), t, 0.08)
-      let level = alive ? (own ? 0.16 : 0.22) * (0.55 + rpm * 0.6) : 0
+
+      // Distance: level, air absorption, pan.
+      let dist = 1
       if (pos) {
         const dx = pos.x - listener.x
         const dz = pos.z - listener.z
         const d = Math.hypot(dx, dz)
-        level *= 1 / (1 + (d / 14) ** 1.5)
+        dist = 1 / (1 + (d / 14) ** 1.5)
         n.air.frequency.setTargetAtTime(Math.max(500, 16000 / (1 + d / 12)), t, 0.1)
         const rx = Math.cos(listener.yaw)
         const rz = -Math.sin(listener.yaw)
         n.pan.pan.setTargetAtTime(d > 0.5 ? Math.max(-0.8, Math.min(0.8, ((dx * rx + dz * rz) / Math.max(1, d)) * 0.8)) : 0, t, 0.1)
       }
+      const level = alive ? (own ? 0.24 : 0.3) * dist : 0
+      const audible = level > 0.01
       n.out.gain.setTargetAtTime(level, t, 0.08)
+      if (!alive) return
+
+      // Gears and RPM.
+      const thr = Math.min(1, Math.abs(throttle))
+      const sf = speed / TOP_SPEED
+      if (gear < 3 && sf > GEARS[gear + 1] + 0.02) {
+        gear++
+        rpm *= 0.68
+        if (audible && t - shiftAt > 0.35) shift(t, true)
+        shiftAt = t
+      } else if (gear > 0 && sf < GEARS[gear] - 0.04) {
+        gear--
+        rpm = Math.min(1.1, rpm + 0.12)
+        if (audible && thr > 0.3 && t - shiftAt > 0.35) shift(t, false)
+        shiftAt = t
+      }
+      const span = GEARS[gear + 1] - GEARS[gear]
+      const frac = Math.min(1.3, Math.max(0, (sf - GEARS[gear]) / span))
+      const moving = speed > 0.6
+      let target = 0.1 + thr * 0.24 + (moving ? frac * 0.6 * (0.5 + thr * 0.5) : 0)
+      if (boosting) target = Math.min(1.2, target * 1.2 + 0.08)
+      rpm += (target - rpm) * Math.min(1, dt * (target > rpm ? 4 : 2))
+      load += ((boosting ? 1.3 : thr) - load) * Math.min(1, dt * 6)
+
+      // Letting off at high revs: blow-off.
+      if (audible && lastThrottle > 0.6 && thr < 0.2 && rpm > 0.45 && t - chuffAt > 0.8) {
+        chuff(t, 0.6 + rpm * 0.4)
+        chuffAt = t
+      }
+      lastThrottle = thr
+
+      // Diesel.
+      const f = 36 + rpm * 92
+      n.fire.frequency.setTargetAtTime(f, t, 0.04)
+      n.fire.detune.setTargetAtTime((Math.random() - 0.5) * 40, t, 0.03) // uneven firing
+      n.lope.frequency.setTargetAtTime(f * 0.5, t, 0.04)
+      n.sub.frequency.setTargetAtTime(f * 0.5, t, 0.04)
+      n.coreLp.frequency.setTargetAtTime(240 + rpm * 900 + load * 600, t, 0.06)
+      n.coreG.gain.setTargetAtTime(0.45 + load * 0.35 + rpm * 0.2, t, 0.06)
+      n.subG.gain.setTargetAtTime(0.35 + load * 0.25, t, 0.08)
+      n.chugMod.gain.setTargetAtTime(0.12 + load * 0.3, t, 0.08)
+
+      // Turbo.
+      n.turbo.frequency.setTargetAtTime(900 + rpm * 3200, t, 0.12)
+      n.turboG.gain.setTargetAtTime(Math.min(0.09, rpm * rpm * (0.012 + load * 0.04)), t, 0.1)
+      n.hissG.gain.setTargetAtTime(rpm * load * 0.07, t, 0.1)
+
+      // Tracks.
+      const sp = Math.min(1.5, speed / 10)
+      n.rollG.gain.setTargetAtTime(sp * 0.5, t, 0.08)
+      n.grindG.gain.setTargetAtTime(sp * 0.18, t, 0.08)
+      const turn = extra && Number.isFinite(extra.turn) ? Math.abs(extra.turn) : 0
+      n.squealBp.frequency.setTargetAtTime(2000 + Math.random() * 900, t, 0.04)
+      n.squealG.gain.setTargetAtTime(Math.min(0.12, Math.max(0, turn - 0.35) * 0.08) * (speed < 6 ? 1 : 0.5), t, 0.06)
+      if (audible && speed > 0.4) {
+        clankPhase += dt * Math.min(own ? 22 : 14, 1.2 + speed * 1.8)
+        if (clankPhase >= 1) {
+          clankPhase %= 1
+          clank(t + Math.random() * 0.01, 0.2 + Math.min(0.35, speed * 0.035))
+        }
+      }
+
+      // Turret motor.
+      let tr = 0
+      if (extra && Number.isFinite(extra.turret)) {
+        if (lastYaw !== null) {
+          let d = extra.turret - lastYaw
+          d = Math.atan2(Math.sin(d), Math.cos(d))
+          tr = Math.abs(d) / dt
+        }
+        lastYaw = extra.turret
+      }
+      const m = clamp01(tr / 1.2)
+      n.motor.frequency.setTargetAtTime(80 + m * 70, t, 0.05)
+      n.motorG.gain.setTargetAtTime(m > 0.05 ? m * (own ? 0.1 : 0.06) : 0, t, 0.05)
     },
     silence() {
       if (nodes) nodes.out.gain.setTargetAtTime(0, ctx.currentTime, 0.1)
