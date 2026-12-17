@@ -97,15 +97,53 @@ export const NEON = { k: 3.5, plainMax: 1.2 }
 // and any preset is capped there (a phone at DPR 3 renders 9x the pixels; bloom
 // is a full-screen multi-pass blur, so it stays off on phones).
 export const COARSE_POINTER = typeof matchMedia === 'function' && matchMedia('(pointer: coarse)').matches
-export const DEFAULT_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High'
+// 'Auto' (the default) = the preset perf.js picks for this device (GPU name, cores, memory, then a
+// short benchmark while loading); any other value is the player's own choice. Either way it is
+// only the ceiling: the performance governor (perf.js) steps down from it when frames run long.
+export const DEFAULT_GRAPHICS = 'Auto'
+export const FALLBACK_GRAPHICS = COARSE_POINTER ? 'Medium' : 'High' // Auto before the device is known
 export const MOBILE_GRAPHICS_CAP = { dpr: 1.5, shadowMap: 1024, particles: 0.6 }
+export const PRESET_ORDER = ['Low', 'Medium', 'High', 'Ultra']
 
-// The preset to render with on this device.
+// The preset to render with on this device. name: a PRESET_ORDER entry (resolve 'Auto' first).
 export function graphicsPreset(name) {
-  const p = GRAPHICS_PRESETS[name] ?? GRAPHICS_PRESETS[DEFAULT_GRAPHICS]
+  const key = GRAPHICS_PRESETS[name] ? name : FALLBACK_GRAPHICS
+  const p = { ...GRAPHICS_PRESETS[key], name: key }
   if (!COARSE_POINTER) return p
   const cap = MOBILE_GRAPHICS_CAP
   return { ...p, dpr: Math.min(p.dpr, cap.dpr), shadowMap: Math.min(p.shadowMap, cap.shadowMap), bloom: false, particles: Math.min(p.particles, cap.particles) }
+}
+
+// --- Performance governor (perf.js) --------------------------------------------------
+// Frame budget: the governor aims at TARGET fps (or 30 once it has capped the frame rate).
+// A window of `window` s is judged by its average and its 95th-percentile frame: either one
+// over budget x `downAvg` / `downP95` steps one setting down (the one that relieves the side
+// that is slow: GPU or CPU). Stepping back up needs `upWait` s of headroom in a row; a step
+// that had to be undone again within `failWindow` s waits twice as long next time (up to `maxWait`).
+export const PERF = {
+  target: 60,
+  window: 1, // s per judgement
+  downAvg: 1.15,
+  downP95: 1.4,
+  upAvg: 1.06,
+  upP95: 1.25,
+  upWork: 0.6, // a known GPU/CPU time under this share of the budget = headroom
+  upWorkCpuOnly: 0.45, // the same, when only the CPU time is known (no GPU timer)
+  cooldown: 1.5, // s after a change before the next judgement
+  heavyCooldown: 4, // after a change that recompiles shaders
+  upWait: 6,
+  maxWait: 90,
+  failWindow: 5,
+  // Thermal drift: a phone that heats up slows down over minutes. When the 10 s average grows
+  // this much over the average measured right after the last change, step down before it shows.
+  thermalDrift: 1.25,
+  thermalWindow: 10,
+  // Start-up benchmark (loading screen): frames are timed with a GPU sync; a preset whose frame
+  // takes more than `benchBudget` x the frame budget is stepped down before the game starts.
+  benchBudget: 0.7,
+  benchFrames: 5,
+  benchMaxMs: 3000,
+  minScale: 0.75, // render scale: the very last resort, after every other step
 }
 
 // --- Touch controls (touch.js) --------------------------------------------------
@@ -146,7 +184,7 @@ export const CAMERA = {
 // SDK setting keys this game listens for; registering a listener makes the control
 // appear in the portal's settings menu.
 export const SETTINGS = {
-  graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Low', 'Medium', 'High', 'Ultra'] },
+  graphics_quality: { def: DEFAULT_GRAPHICS, type: 'enum', values: ['Auto', 'Low', 'Medium', 'High', 'Ultra'] },
   camera_sensitivity: { def: '1', type: 'number', min: 0.1, max: 5 },
   show_fps: { def: 'false', type: 'bool' },
   fullscreen: { def: 'false', type: 'bool' },

@@ -6,6 +6,7 @@
 // their models are pooled (built once, reused), so players coming and going never rebuild geometry.
 import { Quaternion, Vector3 } from 'three'
 import { DEFAULT_LOADOUT, DEFAULT_PAINT, HUB_PRESENCE, PAINTS, TANK, WEAPONS } from './config.js'
+import { quality } from './perf.js'
 import { buildTankModel } from './tankModel.js'
 import { applyTiers, setCountry, setPaint } from './tankKits.js'
 import { tiersFor } from './loadout.js'
@@ -258,7 +259,9 @@ export function createRemotePlayers({ scene, project, graphics }) {
     update(dt, elapsed, inHub, camPos) {
       visible = inHub
       const now = performance.now()
-      const max = HUB_PRESENCE.maxShown[graphics()] ?? HUB_PRESENCE.maxShown.Medium
+      // The preset's count, thinned by perf.js (at least the nearest one).
+      const max = Math.max(1, Math.round((HUB_PRESENCE.maxShown[graphics()] ?? HUB_PRESENCE.maxShown.Medium) * quality.remotes))
+      const L2 = quality.lod * quality.lod
       // Who is drawn: the nearest `max` players in the Hub.
       const inArea = []
       for (const e of players.values()) {
@@ -289,7 +292,7 @@ export function createRemotePlayers({ scene, project, graphics }) {
         M.turret.rotation.y = e.turret
         M.gun.rotation.x = -e.gun
         // Tracks and wheels roll with the speed; far tanks show their merged wheels.
-        const lod = e.d2 > HUB_PRESENCE.wheelLodRange ** 2
+        const lod = e.d2 > HUB_PRESENCE.wheelLodRange ** 2 * L2
         const roll = (e.speed * dt) / TANK.wheelRadius
         for (const side of M.wheels) for (const g of side) {
           g.visible = !lod
@@ -306,9 +309,14 @@ export function createRemotePlayers({ scene, project, graphics }) {
         u.uTime.value = elapsed
         u.uWind.value = Math.min(1, Math.abs(e.speed) / 12 + 0.15)
         // Crew: drawn up close only; an emote stops when the tank drives off.
-        if (e.crew) e.crew.visible = e.d2 < HUB_PRESENCE.crewRange ** 2
+        if (e.crew) e.crew.visible = e.d2 < HUB_PRESENCE.crewRange ** 2 * L2
         if (Math.abs(e.speed) > 3 && e.emotes.playing) e.emotes.stop()
-        if (e.crew?.visible) poseCrew(e, dt, elapsed)
+        // Crew poses at a lower rate when perf.js asks (quality.animStep s; the time adds up).
+        e.animT = (e.animT ?? 0) + dt
+        if (e.crew?.visible && e.animT >= quality.animStep) {
+          poseCrew(e, e.animT, elapsed)
+          e.animT = 0
+        }
         // Name tag and chat bubble over the tank.
         const head = project(_v.copy(e.pos).setY(e.pos.y + 3.6))
         const name = e.state.username || 'Player'

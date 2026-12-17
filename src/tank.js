@@ -22,6 +22,7 @@
 // ducks when hit and looks at where the gun is aiming).
 import { Color, Quaternion, Vector3 } from 'three'
 import { DEFAULT_LOADOUT, TANK } from './config.js'
+import { quality } from './perf.js'
 import { WEAPON_KEYS, baseStats } from './loadout.js'
 import { HITBOX_GROUPS, RAPIER, TANK_GROUPS, bindMesh, groundHeight, raycast, unbindMesh, world } from './physics.js'
 import { DamageModel } from './damage.js'
@@ -910,12 +911,14 @@ export class Tank {
     const M = this.model
     const root = M.root
     const d2 = root.position.distanceToSquared(camPos)
-    const near = d2 < 70 * 70
+    // LOD distances shrink when perf.js says so (quality.lod).
+    const L2 = quality.lod * quality.lod
+    const near = d2 < 70 * 70 * L2
     // A far-off enemy's commander is a few pixels tall: skip their 7 draw calls (LOD).
-    if (this.crew && this.alive && !this.isPlayer) this.crew.visible = d2 < 32 * 32
+    if (this.crew && this.alive && !this.isPlayer) this.crew.visible = d2 < 32 * 32 * L2
     // Far-off enemies show their road wheels as one merged mesh (1 draw call, not 10), unless
     // a wheel has been hit (bent / lost wheels need the real ones).
-    const wheelLod = !this.isPlayer && d2 > 35 * 35 && !this.dmg.wheelHits[0].some((h) => h) && !this.dmg.wheelHits[1].some((h) => h)
+    const wheelLod = !this.isPlayer && d2 > 35 * 35 * L2 && !this.dmg.wheelHits[0].some((h) => h) && !this.dmg.wheelHits[1].some((h) => h)
 
     if (!this.turretBody) {
       M.turret.rotation.y = this.turretYaw

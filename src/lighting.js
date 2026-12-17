@@ -205,6 +205,21 @@ export function createLighting(scene, renderer, preset) {
         sun.shadow.map = null
       }
     },
+    // perf.js: the shadow box's half-width (m) round the player.
+    setShadowRange(r) {
+      const c = sun.shadow.camera
+      if (c.right === r) return
+      Object.assign(c, { left: -r, right: r, top: r, bottom: -r })
+      c.updateProjectionMatrix()
+    },
+    // perf.js: fog distances x k; the sky dome shrinks to stay inside the camera's far plane (far).
+    setViewDistance(k, far) {
+      scene.fog.near = FOG.near * k
+      scene.fog.far = FOG.far * k
+      const s = Math.min(1, (far * 0.9) / SKY_RADIUS)
+      sky.scale.setScalar(s)
+      stars.scale.setScalar(s)
+    },
     // Called every frame with the player's position so the sun's shadow box and the sky follow them.
     update(dt, focus) {
       if (night !== target) {

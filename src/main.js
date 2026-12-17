@@ -1,5 +1,7 @@
 import { ACESFilmicToneMapping, Color, Clock, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, COARSE_POINTER, FFA, HUB_PRESENCE, PAINTS, SLOTS, UPGRADES, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, FFA, HUB_PRESENCE, LIGHT, PAINTS, SLOTS, UPGRADES, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { createGovernor, detectDevice } from './perf.js'
+import { setLiteMaterials, updateLiteMaterials } from './liteMaterials.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, inputState, onKey, requestLock } from './input.js'
 import { installTouch, isTouchUi } from './touch.js'
@@ -44,51 +46,70 @@ import * as audio from './audio.js'
 let lighting = null
 let renderer = null
 let postfx = null
-let preset = graphicsPreset(bloxity.settings.graphics_quality)
-// The FPS readout (settings: show_fps; ?perf in the URL forces it on, for phone tests):
-// FPS, the worst frame in the last half second, draw calls, the adaptive render scale.
+// --- Performance (perf.js) ----------------------------------------------------------------
+// The device profile picks the Auto preset (before the renderer: MSAA is decided once); the
+// governor then keeps the frame rate by stepping settings down and back up (see perf.js).
+const device = detectDevice()
+let autoPreset = device.preset
+let graphicsAuto = bloxity.settings.graphics_quality === 'Auto'
+const presetFor = (value) => graphicsPreset(value === 'Auto' ? autoPreset : value)
+// The FPS readout (settings: show_fps; ?perf in the URL forces it on, for phone tests): FPS, the
+// worst frame in the last half second, draw calls, then the governor's view (CPU / GPU time, the
+// limit, the preset and the steps it has taken).
 const PERF_URL = new URLSearchParams(location.search).has('perf')
 let showFps = PERF_URL
 let fpsWorst = 0
+const CAMERA_FAR = 900
+let gov = null
+let scene = null
+let camera = null
 
-// --- Adaptive resolution ----------------------------------------------------------------
-// The render scale drops when frames run long and creeps back when there is
-// headroom, so a busy explosion on a weak phone costs pixels, not frame rate.
-const adaptive = { scale: 1, min: 0.6, acc: 0, frames: 0, cooldown: 2 }
 function applyPixelRatio() {
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.dpr) * adaptive.scale)
+  const k = gov.knobs
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, k.dpr) * k.scale)
   postfx?.setSize(window.innerWidth, window.innerHeight)
 }
-function adaptResolution(rawDt) {
-  adaptive.acc += rawDt
-  adaptive.frames++
-  adaptive.cooldown -= rawDt
-  if (adaptive.frames < 45) return
-  const avg = adaptive.acc / adaptive.frames
-  adaptive.acc = 0
-  adaptive.frames = 0
-  if (adaptive.cooldown > 0 || document.hidden) return
-  let next = adaptive.scale
-  if (avg > 1 / 45) next = Math.max(adaptive.min, adaptive.scale - 0.1)
-  else if (avg < 1 / 58 && adaptive.scale < 1) next = Math.min(1, adaptive.scale + 0.05)
-  if (next !== adaptive.scale) {
-    adaptive.scale = next
-    adaptive.cooldown = 1.5
-    applyPixelRatio()
+// The governor's renderer-side knobs, applied where they changed (force: all of them).
+let applied = {}
+function applyKnobs(k, force) {
+  const a = force ? {} : applied
+  if (postfx && (k.bloom !== a.bloom || k.aa !== a.aa)) {
+    postfx.configure({ bloom: k.bloom, antialias: k.aa })
+    setNeonBloom(k.bloom)
   }
+  if (k.shadows !== a.shadows || k.shadowMap !== a.shadowMap) {
+    renderer.shadowMap.enabled = k.shadows
+    lighting?.setShadows(k)
+  }
+  if (lighting && (force || k.shadowRange !== a.shadowRange)) lighting.setShadowRange(LIGHT.shadowRange * k.shadowRange)
+  if (k.softShadows !== a.softShadows) {
+    const type = k.softShadows ? PCFSoftShadowMap : PCFShadowMap // soft filtering is 4x the taps
+    if (renderer.shadowMap.type !== type) {
+      renderer.shadowMap.type = type
+      scene?.traverse((o) => {
+        if (!o.material) return
+        for (const m of Array.isArray(o.material) ? o.material : [o.material]) m.needsUpdate = true
+      })
+    }
+  }
+  if (scene && (force || k.lite !== a.lite)) setLiteMaterials(scene, k.lite)
+  if (camera && lighting && (force || k.view !== a.view)) {
+    camera.far = CAMERA_FAR * k.view
+    camera.updateProjectionMatrix()
+    lighting.setViewDistance(k.view, camera.far)
+  }
+  if (k.scale !== a.scale || k.dpr !== a.dpr) applyPixelRatio()
+  applied = { ...k }
+  if (!lighting || !scene) applied.lite = applied.view = applied.shadowRange = undefined // again once they exist
 }
 
 function applySetting(key, value) {
   if (key === 'camera_sensitivity') setCameraSensitivity(value)
   else if (key === 'fullscreen') bloxity.requestFullscreen(value)
   else if (key === 'show_fps') showFps = !!value || PERF_URL
-  else if (key === 'graphics_quality' && renderer) {
-    preset = graphicsPreset(value)
-    renderer.shadowMap.enabled = preset.shadows
-    lighting?.setShadows(preset)
-    postfx?.configure(preset)
-    setNeonBloom(preset.bloom)
-    applyPixelRatio()
+  else if (key === 'graphics_quality' && gov) {
+    graphicsAuto = value === 'Auto'
+    gov.setPreset(presetFor(value), graphicsAuto)
   }
 }
 bloxity.onSetting(applySetting)
@@ -117,21 +138,21 @@ bloxity.onAdBreak(
 )
 
 // --- Renderer ---------------------------------------------------------------------------
-renderer = new WebGLRenderer({ antialias: preset.antialias, powerPreference: 'high-performance', stencil: false })
+const startPreset = presetFor(bloxity.settings.graphics_quality)
+renderer = new WebGLRenderer({ antialias: startPreset.antialias, powerPreference: 'high-performance', stencil: false })
 renderer.outputColorSpace = SRGBColorSpace
 renderer.toneMapping = ACESFilmicToneMapping
 renderer.toneMappingExposure = RENDER.exposure
-renderer.shadowMap.enabled = preset.shadows
-renderer.shadowMap.type = COARSE_POINTER ? PCFShadowMap : PCFSoftShadowMap // soft filtering is 4x the taps: desktop only
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, preset.dpr))
+renderer.shadowMap.type = PCFSoftShadowMap // the governor picks PCF on touch devices / when stepping down
 document.body.appendChild(renderer.domElement)
 installInput(() => bloxity.showMenu(), renderer.domElement)
 audio.installAudioUnlock()
 
-const scene = new Scene()
-const camera = new PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, 900)
+scene = new Scene()
+camera = new PerspectiveCamera(CAMERA.fov, 1, CAMERA.near, CAMERA_FAR)
 postfx = createPostFx(renderer, scene, camera)
-postfx.configure(preset)
+gov = createGovernor({ renderer, apply: applyKnobs })
+gov.setPreset(startPreset, graphicsAuto, true)
 
 function resize() {
   renderer.setSize(window.innerWidth, window.innerHeight)
@@ -147,12 +168,13 @@ for (const key of Object.keys(bloxity.settings)) applySetting(key, bloxity.setti
 // --- World -------------------------------------------------------------------------------
 bloxity.loadingStep('Starting physics')
 await initPhysics()
-lighting = createLighting(scene, renderer, preset)
+lighting = createLighting(scene, renderer, gov.knobs)
+gov.reapply()
 const arena = buildArena(scene)
 const hub = buildHub(scene)
 const clouds = buildClouds(scene)
 
-const fx = createFx(scene, preset)
+const fx = createFx(scene, gov.preset) // its pools are sized by the preset; perf.js thins spawns below that
 fx.init()
 fx.setShake(addShake)
 const weaponHooks = {}
@@ -205,7 +227,7 @@ const hud = createHud({
 })
 const profile = createProfile()
 // The shared Hub: the other players in the room, drawn as their tanks (remotePlayers.js).
-const remotes = createRemotePlayers({ scene, project, graphics: () => bloxity.settings.graphics_quality })
+const remotes = createRemotePlayers({ scene, project, graphics: () => gov.preset.name })
 net.onRoom = (room) => remotes.attach(room)
 onChat((m) => remotes.chat(m))
 const netReady = initNet(profile) // loads the signed-in player's save from the game server
@@ -466,6 +488,23 @@ bloxity.loadingStep('Preparing shaders')
   for (const o of hidden) o.visible = false
 }
 
+// Fit the game to this device: time real frames of the real scene (perf.js benchmark). Auto may
+// move up a preset; anything too slow is stepped down now, while the loading screen is up.
+bloxity.loadingStep('Tuning graphics')
+{
+  updateCamera(camera, 1 / 60)
+  lighting.update(0, player.renderPosition)
+  fx.update(0, camera, renderer.domElement.height)
+  const report = await gov.benchmark(
+    () => postfx.render(),
+    (name) => {
+      autoPreset = name
+      gov.setPreset(presetFor('Auto'), true)
+    },
+  )
+  if (PERF_URL) console.info('[perf] device', device, 'benchmark', report)
+}
+
 // --- Crew avatar ---------------------------------------------------------------------------
 // The signed-in player's Bloxity avatar (or the default rig) stands in the hatch.
 let generation = 0
@@ -671,10 +710,14 @@ let fpsFrames = 0
 let prevTurret = 0
 const camPos = new Vector3()
 
-renderer.setAnimationLoop(() => {
+let frameNo = 0
+let reticle = null
+renderer.setAnimationLoop((time) => {
   if (adPaused) return clock.getDelta() // an ad is playing over the game
+  if (gov.skipFrame(time)) return // the governor's 30 fps cap (the clock keeps the skipped time)
+  gov.beginFrame()
   const rawDt = Math.min(clock.getDelta(), 0.1)
-  adaptResolution(rawDt)
+  frameNo++
   game.update(rawDt * game.state.timeScale, rawDt)
   const dt = rawDt * game.state.timeScale
   elapsed += dt
@@ -736,32 +779,42 @@ renderer.setAnimationLoop(() => {
   remotes.update(rawDt, elapsed, inHub, camera.position)
   chatBubble.update(player.alive && !shop.isOpen ? project(_aim.copy(player.renderPosition).setY(player.renderPosition.y + 4.2)) : null)
 
-  // HUD.
-  const impact = isTouchUi() || player.weaponSpec(player.weapon).kind === 'lob' || flow.area === 'hub' ? null : gunImpact()
+  // HUD. The gun reticle trace (up to 45 raycasts) and the enemy tags (DOM writes) run every
+  // `hudEvery` frames when the governor is saving CPU.
+  const hudFrame = frameNo % gov.knobs.hudEvery === 0
+  if (hudFrame) {
+    const impact = isTouchUi() || player.weaponSpec(player.weapon).kind === 'lob' || flow.area === 'hub' ? null : gunImpact()
+    reticle = impact ? project(impact) : null
+  }
   hud.update(rawDt, player, {
     weapons: player.stats.weapons,
     boostCooldown: player.stats.boost.cooldown,
     zoomed: getAimZoom() > 0.5,
-    reticle: impact ? project(impact) : null,
+    reticle,
   })
-  hud.labels(
-    [...game.botTanks, game.dummy, ...game.ffa.labelTanks()]
-      .filter((t) => t.active)
-      .map((t) => ({ id: t.name, name: t.title ?? t.name, boss: !!t.boss, power: t.power, hp: t.hp, max: t.maxHp, lock: lockState(t), screen: t.alive ? project(_aim.copy(t.renderPosition).setY(t.renderPosition.y + 3.4)) : null })),
-  )
+  if (hudFrame)
+    hud.labels(
+      [...game.botTanks, game.dummy, ...game.ffa.labelTanks()]
+        .filter((t) => t.active)
+        .map((t) => ({ id: t.name, name: t.title ?? t.name, boss: !!t.boss, power: t.power, hp: t.hp, max: t.maxHp, lock: lockState(t), screen: t.alive ? project(_aim.copy(t.renderPosition).setY(t.renderPosition.y + 3.4)) : null })),
+    )
   if (showFps) {
     fpsAcc += rawDt
     fpsFrames++
     fpsWorst = Math.max(fpsWorst, rawDt)
     if (fpsAcc > 0.5) {
-      hud.setFps(`${Math.round(fpsFrames / fpsAcc)} FPS · worst ${Math.round(fpsWorst * 1000)} ms · ${renderer.info.render.calls} draws · ${Math.round(adaptive.scale * 100)}%`)
+      hud.setFps(`${Math.round(fpsFrames / fpsAcc)} FPS · worst ${Math.round(fpsWorst * 1000)} ms · ${renderer.info.render.calls} draws · ${gov.status()}`)
       fpsAcc = 0
       fpsFrames = 0
       fpsWorst = 0
     }
   } else hud.setFps('')
 
+  updateLiteMaterials(scene, rawDt)
+  gov.beginRender()
   postfx.render()
+  gov.endRender()
+  gov.endFrame(rawDt, shownLoading)
 
   if (shownLoading) {
     readySince += rawDt
@@ -776,5 +829,5 @@ window.addEventListener('beforeunload', bloxity.teardown)
 
 if (import.meta.env.DEV) {
   // profile.addCoins(n) / profile.setLevel(line, n) are the test cheats.
-  window.__game = { hud, scene, renderer, camera, player, tanks, game, profile, hub, range, flow, hubUi, shop, fx, weapons, tutorial, adaptive, postfx, stepPhysics, lighting, physics }
+  window.__game = { hud, scene, renderer, camera, player, tanks, game, profile, hub, range, flow, hubUi, shop, fx, weapons, tutorial, gov, device, postfx, stepPhysics, lighting, physics }
 }

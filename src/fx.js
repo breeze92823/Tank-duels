@@ -33,6 +33,7 @@ import {
   Vector3,
 } from 'three'
 import { FX } from './config.js'
+import { quality } from './perf.js'
 import { DEBRIS_GROUPS, RAPIER, world } from './physics.js'
 import { paintGlow, paintPuff, paintRing, paintScorch, paintTrackPrint, tex } from './gameTextures.js'
 
@@ -97,6 +98,7 @@ class ParticleSystem {
     this.spin = new Float32Array(max)
     this.cursor = 0
     this.live = 0
+    this.thin = 0 // perf.js particle budget: share of spawns kept, spread evenly
     const g = new BufferGeometry()
     const attr = (arr, n) => new BufferAttribute(arr, n).setUsage(DynamicDrawUsage)
     g.setAttribute('position', attr(this.pos, 3))
@@ -121,6 +123,11 @@ class ParticleSystem {
 
   // o: { life, size0, size1, alpha, color0 [r,g,b], color1, drag, lift, spin }
   spawn(x, y, z, vx, vy, vz, o) {
+    if (quality.particles < 1) {
+      this.thin += quality.particles
+      if (this.thin < 1) return
+      this.thin -= 1
+    }
     const i = this.cursor
     this.cursor = (this.cursor + 1) % this.max
     const i3 = i * 3
@@ -225,6 +232,12 @@ class DebrisPool {
 
   spawn(x, y, z, vx, vy, vz, ember, color) {
     if (!this.items.length) return
+    // Debris are physics bodies (CPU): thinned by the same budget.
+    if (quality.particles < 1) {
+      this.thin = (this.thin ?? 0) + quality.particles
+      if (this.thin < 1) return
+      this.thin -= 1
+    }
     const it = this.items[this.cursor]
     this.cursor = (this.cursor + 1) % this.max
     const b = it.body
@@ -402,7 +415,7 @@ export function createFx(scene, preset) {
       smoke.material.uniforms.uScale.value = scale
       fire.material.uniforms.uScale.value = scale
       // Overdraw guard: no sprite taller than a fraction of the screen (in device px).
-      const maxSize = viewportHeight * (preset.particles < 0.7 ? 0.3 : 0.45)
+      const maxSize = viewportHeight * (preset.particles < 0.7 ? 0.3 : 0.45) * quality.overdraw
       smoke.material.uniforms.uMaxSize.value = maxSize
       fire.material.uniforms.uMaxSize.value = maxSize
       smoke.update(dt)

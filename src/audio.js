@@ -4,6 +4,8 @@
 // World sounds are placed relative to the listener: gain falls with distance,
 // far sounds lose their highs (air absorption) and arrive late (speed of sound),
 // and they are panned left/right by their bearing from the camera.
+import { quality } from './perf.js'
+
 let ctx = null
 let master = null
 let sfxBus = null
@@ -159,6 +161,7 @@ const ready = () => ctx && unlocked && ctx.state === 'running'
 // --- Building blocks ----------------------------------------------------------------
 // Output node for one sound: optional world position -> distance gain, air
 // lowpass, stereo pan, delay. Returns { input, time } (time = when it starts).
+const voiceEnds = [] // when the world sounds started recently die away (~1.2 s each), oldest first
 function voice(pos, { gain = 1, reverb = 1, range = 120 } = {}) {
   let t = ctx.currentTime + 0.005
   const g = ctx.createGain()
@@ -171,6 +174,12 @@ function voice(pos, { gain = 1, reverb = 1, range = 120 } = {}) {
     const d = Math.hypot(dx, dy, dz)
     level *= 1 / (1 + (d / (range * 0.18)) ** 1.6)
     if (level < 0.004) return null
+    // Voice budget (perf.js quality.voices): with that many world sounds still ringing, a quiet
+    // far one is dropped (each sound is a small graph of nodes: CPU on the audio thread).
+    const now = ctx.currentTime
+    while (voiceEnds.length && voiceEnds[0] < now) voiceEnds.shift()
+    if (voiceEnds.length >= quality.voices && level < 0.35) return null
+    voiceEnds.push(now + 1.2)
     t += Math.min(0.35, d / SPEED_OF_SOUND)
     const air = ctx.createBiquadFilter()
     air.type = 'lowpass'
