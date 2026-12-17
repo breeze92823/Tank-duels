@@ -198,6 +198,198 @@ export function cannonFire(pos, own = false) {
   amp(filtered(noiseSrc(t, 0.5), 'bandpass', 3200, 6), out, t + 0.02, 0.08, 0.005, 0.4)
 }
 
+// --- Main-gun sidegrades (Phase 2 milestone 3) -------------------------------------------
+// Twin Autocannon: a short punchy thud with a metallic clack (10 a second, so it is brief).
+export function autocannonFire(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: own ? 0.5 : 0.6, reverb: 0.5, range: 160 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sine', t, 0.12, 180, 70, 0.1), out, t, 0.9, 0.002, 0.1)
+  amp(filtered(noiseSrc(t, 0.06), 'bandpass', 2400, 1.5), out, t, 0.6, 0.001, 0.05)
+  amp(filtered(noiseSrc(t, 0.25, 0.8), 'lowpass', 1400), out, t, 0.35, 0.003, 0.2)
+}
+
+// Railgun: a sharp electric crack, a falling zap and a deep thump.
+export function railFire(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: own ? 0.9 : 1.1, reverb: 1.1, range: 260 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(filtered(noiseSrc(t, 0.15, 1.5), 'highpass', 3000), out, t, 0.9, 0.001, 0.12)
+  amp(osc('sawtooth', t, 0.35, 2400, 90, 0.3), into(out, 'lowpass', 5000), t, 0.35, 0.002, 0.32)
+  amp(osc('sine', t, 0.5, 110, 40, 0.4), out, t, 0.9, 0.003, 0.45)
+}
+
+// Railgun charge: a rising whine over `seconds`. Returns { stop() } to cut it short.
+export function railCharge(pos, own = false, seconds = 0.8) {
+  if (!ready()) return null
+  const v = voice(own ? null : pos, { gain: own ? 0.35 : 0.4, reverb: 0.4, range: 120 })
+  if (!v) return null
+  const { input: out, time: t } = v
+  const g = ctx.createGain()
+  g.gain.setValueAtTime(0.0001, t)
+  g.gain.exponentialRampToValueAtTime(0.6, t + seconds)
+  g.connect(out)
+  const o = osc('sawtooth', t, seconds + 0.1, 180, 1600, seconds)
+  const f = filtered(o, 'lowpass', 2200, 4)
+  f.connect(g)
+  return {
+    stop() {
+      const now = ctx.currentTime
+      g.gain.cancelScheduledValues(now)
+      g.gain.setValueAtTime(Math.max(0.0001, g.gain.value), now)
+      g.gain.exponentialRampToValueAtTime(0.0001, now + 0.06)
+    },
+  }
+}
+
+// Flak Shotgun: a big wide blast with a rattle of pellets.
+export function flakFire(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: own ? 0.95 : 1.1, reverb: 1, range: 200 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sine', t, 0.4, 120, 45, 0.3), out, t, 1, 0.003, 0.38)
+  amp(filtered(noiseSrc(t, 0.4), 'bandpass', 700, 0.8), out, t, 0.9, 0.002, 0.35)
+  for (let i = 0; i < 4; i++) amp(filtered(noiseSrc(t + 0.04 + i * 0.025, 0.03, 1.6), 'highpass', 2500), out, t + 0.04 + i * 0.025, 0.25, 0.001, 0.03)
+}
+
+// --- Secondary sidegrades (Phase 2 milestone 4) --------------------------------------------
+// Rocket: a short hissing whoosh off the rail.
+export function rocketLaunch(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: own ? 0.55 : 0.65, reverb: 0.6, range: 160 })
+  if (!v) return
+  const { input: out, time: t } = v
+  const n = filtered(noiseSrc(t, 0.5, 1.2), 'bandpass', 1800, 0.9)
+  amp(n, out, t, 0.7, 0.01, 0.45)
+  amp(osc('sawtooth', t, 0.3, 320, 140, 0.25), into(out, 'lowpass', 1200), t, 0.15, 0.005, 0.25)
+}
+
+// Missile: a heavier whoosh with a rising seeker tone.
+export function missileLaunch(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: own ? 0.7 : 0.8, reverb: 0.7, range: 180 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(filtered(noiseSrc(t, 0.8, 0.9), 'bandpass', 1100, 0.7), out, t, 0.8, 0.02, 0.7)
+  amp(osc('sine', t, 0.5, 900, 1500, 0.4), out, t, 0.12, 0.01, 0.45)
+}
+
+// Lock-on: quickening beeps over `seconds`, then a steady tone. Returns { stop() }.
+export function lockOn(pos, own = false, seconds = 0.8) {
+  if (!ready()) return null
+  const v = voice(own ? null : pos, { gain: own ? 0.25 : 0.2, reverb: 0, range: 90 })
+  if (!v) return null
+  const { input: out, time: t } = v
+  const g = ctx.createGain()
+  g.gain.value = 1
+  g.connect(out)
+  const beeps = [0, 0.3, 0.52, 0.66, 0.76]
+  for (const b of beeps) if (b < seconds) amp(osc('square', t + b, 0.05, 1500), into(g, 'lowpass', 3000), t + b, 0.5, 0.002, 0.05)
+  amp(osc('square', t + seconds, 0.25, 2000), into(g, 'lowpass', 3000), t + seconds, 0.5, 0.005, 0.22)
+  return {
+    stop() {
+      const now = ctx.currentTime
+      g.gain.cancelScheduledValues(now)
+      g.gain.setValueAtTime(g.gain.value, now)
+      g.gain.linearRampToValueAtTime(0, now + 0.03)
+    },
+  }
+}
+
+// A mine dropping onto the ground: a dull clunk and an arming chirp a second later.
+export function mineDrop(pos, own = false) {
+  if (!ready()) return
+  const v = voice(pos, { gain: own ? 0.5 : 0.45, reverb: 0.3, range: 80 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sine', t, 0.15, 160, 90, 0.1), out, t, 0.8, 0.002, 0.12)
+  amp(filtered(noiseSrc(t, 0.06), 'bandpass', 900, 2), out, t, 0.5, 0.001, 0.05)
+  amp(osc('square', t + 1, 0.06, 1800), into(out, 'lowpass', 2500), t + 1, 0.18, 0.002, 0.05)
+}
+
+// The boss enrages: a low, rising growl with a grinding edge.
+export function bossRoar(pos) {
+  if (!ready()) return
+  const v = voice(pos, { gain: 0.6, reverb: 0.9, range: 200 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sawtooth', t, 1.1, 55, 90, 0.9), into(out, 'lowpass', 600), t, 0.9, 0.05, 1)
+  amp(osc('square', t, 1.0, 82, 130, 0.9), into(out, 'lowpass', 900), t, 0.35, 0.08, 0.9)
+  amp(filtered(noiseSrc(t, 1.1), 'bandpass', 300, 1.5), out, t, 0.5, 0.1, 1)
+}
+
+// --- Support (Phase 2 milestone 5) ---------------------------------------------------------
+// Attack drone: a small bright pew.
+let zapAt = 0
+export function droneZap(pos, own = false) {
+  if (!ready()) return
+  if (ctx.currentTime - zapAt < 0.04) return
+  zapAt = ctx.currentTime
+  const v = voice(own ? null : pos, { gain: own ? 0.22 : 0.25, reverb: 0.3, range: 90 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('square', t, 0.09, 1900, 700, 0.08), into(out, 'lowpass', 4000), t, 0.5, 0.001, 0.08)
+}
+// Attack drone overdrive: a rising double chirp.
+export function droneBoost(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: 0.3, reverb: 0.5, range: 100 })
+  if (!v) return
+  const { input: out, time: t } = v
+  for (const [i, f] of [900, 1400].entries()) amp(osc('square', t + i * 0.08, 0.1, f, f * 1.5, 0.1), into(out, 'lowpass', 4000), t + i * 0.08, 0.4, 0.002, 0.1)
+}
+// Repair: a warm rising chime over a soft hum.
+export function repairStart(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: 0.32, reverb: 0.8, range: 100 })
+  if (!v) return
+  const { input: out, time: t } = v
+  ;[523, 659, 784].forEach((f, i) => amp(osc('triangle', t + i * 0.09, 0.5, f), out, t + i * 0.09, 0.35, 0.01, 0.45))
+  amp(osc('sine', t, 1.2, 160, 220, 1), out, t, 0.25, 0.1, 1.1)
+}
+// Shield up: a deep whoomp and a glassy shimmer.
+export function shieldUp(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: 0.45, reverb: 0.9, range: 120 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sine', t, 0.5, 90, 160, 0.4), out, t, 0.8, 0.01, 0.45)
+  amp(filtered(noiseSrc(t, 0.6), 'bandpass', 5200, 6), out, t, 0.2, 0.05, 0.5)
+}
+// A hit soaked by the bubble: a short ping.
+export function shieldHit(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: 0.3, reverb: 0.4, range: 100 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(osc('sine', t, 0.2, 1800, 1200, 0.15), out, t, 0.5, 0.001, 0.18)
+}
+// The bubble breaks: a glassy shatter.
+export function shieldBreak(pos, own = false) {
+  if (!ready()) return
+  const v = voice(own ? null : pos, { gain: 0.45, reverb: 0.8, range: 120 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(filtered(noiseSrc(t, 0.5, 1.3), 'highpass', 3500), out, t, 0.7, 0.001, 0.45)
+  for (let i = 0; i < 4; i++) amp(osc('sine', t + i * 0.03, 0.15, 2600 - i * 300), out, t + i * 0.03, 0.18, 0.001, 0.14)
+}
+
+// A small round hitting the ground or a wall (throttled: a burst is a patter, not a roar).
+let smallImpactAt = 0
+export function smallImpact(pos) {
+  if (!ready()) return
+  const now = ctx.currentTime
+  if (now - smallImpactAt < 0.05) return
+  smallImpactAt = now
+  const v = voice(pos, { gain: 0.35, reverb: 0.5, range: 90 })
+  if (!v) return
+  const { input: out, time: t } = v
+  amp(filtered(noiseSrc(t, 0.08, 0.9), 'bandpass', 1200, 1.2), out, t, 0.6, 0.001, 0.07)
+}
+
 // An explosion: low roar, crackle tail, sub boom. Big = tank kill.
 export function explosion(pos, big = false) {
   if (!ready()) return

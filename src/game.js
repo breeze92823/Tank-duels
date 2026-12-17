@@ -8,9 +8,11 @@
 // Winning a duel also pays +1 Win and moves up a level. Progress lives in profile.js.
 // Also wires every tank event to its effects, sounds and HUD feedback.
 import { Vector3 } from 'three'
-import { BOTS, ECONOMY, GAME, MATCH, PAINTS, RANGE, SPAWNS } from './config.js'
+import { BOSS, BOT_TYPES, BOTS, ECONOMY, GAME, MATCH, PAINTS, RANGE, SPAWNS } from './config.js'
 import { duelReward } from './profile.js'
-import { botCount, botStats, botTiers, powerRating, statsFor, tiersFor } from './loadout.js'
+import { duelLineup, fmtLineup, isBossLevel, powerRating, statsFor, tiersFor } from './loadout.js'
+import { applyBoss } from './tankKits.js'
+import { createHunt } from './hunt.js'
 import * as bloxity from './bloxity.js'
 import { Tank, tanks } from './tank.js'
 import { BotBrain } from './bots.js'
@@ -18,11 +20,13 @@ import { addShake } from './camera.js'
 import * as audio from './audio.js'
 import { buildDefaultCharacter } from './avatar/character.js'
 
-const BOT_NAMES = ['Sgt. Rusty', 'Cpl. Brick', 'Lt. Dusty']
+// Duels use the first 3; Bot Hunt all 5 (3 in play, wrecks lying while new ones come in).
+const BOT_NAMES = ['Sgt. Rusty', 'Cpl. Brick', 'Lt. Dusty', 'Pvt. Sparks', 'Sgt. Bolt']
 
-export function createGame({ scene, fx, weapons, hud, project, profile }) {
+export function createGame({ scene, fx, weapons, hud, project, profile, yard }) {
   const saved = profile.data
   const state = {
+    mode: 'duel', // 'duel' | 'hunt' (Bot Hunt: hunt.js runs the phases)
     phase: 'tutorial', // tutorial | hub | intro | fight | won | lost | results
     phaseT: 0,
     clock: MATCH.roundTime, // s left in the round
@@ -37,12 +41,14 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
   }
 
   const paint = PAINTS[saved.paint]
-  const player = new Tank(scene, { colors: paint, flag: paint.flag, isPlayer: true, name: 'You', stats: statsFor(saved.levels) })
+  const player = new Tank(scene, { colors: paint, flag: paint.flag, isPlayer: true, name: 'You', stats: statsFor(saved.levels), loadout: saved.loadout })
   player.setLook({ tiers: tiersFor(saved.levels) })
-  player.power = powerRating(player.stats)
+  player.power = powerRating(player.stats, player.loadout)
   player.reset(SPAWNS.player)
   // Upgrades take effect at once (stats + Mk kits); full armour comes with the next round.
+  // A newly equipped weapon swaps its slot's kit and the selection follows.
   let levelsKey = JSON.stringify(saved.levels)
+  let loadoutKey = JSON.stringify(saved.loadout)
   let paintId = saved.paint
   profile.onChange(() => {
     const key = JSON.stringify(saved.levels)
@@ -50,7 +56,13 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
       levelsKey = key
       player.setStats(statsFor(saved.levels))
       player.setLook({ tiers: tiersFor(saved.levels) })
-      player.power = powerRating(player.stats)
+      player.power = powerRating(player.stats, player.loadout)
+    }
+    const lk = JSON.stringify(saved.loadout)
+    if (lk !== loadoutKey) {
+      loadoutKey = lk
+      player.setLoadout(saved.loadout)
+      player.power = powerRating(player.stats, player.loadout)
     }
     if (saved.paint !== paintId) {
       paintId = saved.paint
@@ -82,8 +94,27 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
   for (const t of tanks) {
     t.events = {
       onFire(tank, key, pos, dir, vel) {
+        tank.chargeSound = null // a charge ends in the shot
         weapons.fire(tank, key, pos, dir, vel)
-        if (tank.isPlayer) addShake(key === 'cannon' ? 0.28 : 0.12)
+        if (tank.isPlayer) addShake(tank.weaponSpec(key).shake ?? 0.15)
+      },
+      // Railgun charge: a rising whine that stops if the trigger is let go.
+      onChargeStart(tank) {
+        tank.chargeSound?.stop()
+        const spec = tank.weaponSpec(tank.weapon)
+        tank.chargeSound = audio[spec.chargeSound ?? 'railCharge']?.(tank.body.translation(), tank.isPlayer, spec.charge) ?? null
+      },
+      onChargeStop(tank) {
+        tank.chargeSound?.stop()
+        tank.chargeSound = null
+      },
+      // Shield Bubble (support.js): a ping per soaked hit, a shatter when it breaks.
+      onShieldHit(tank, soak, broke) {
+        const p = tank.body.translation()
+        if (broke) {
+          audio.shieldBreak(p, tank.isPlayer)
+          fx.upgradeBurst(p.x, p.y + 0.8, p.z, [0.5, 2.2, 3.4], false)
+        } else audio.shieldHit(p, tank.isPlayer)
       },
       onReload(tank) {
         audio.reload(tank.body.translation(), tank.isPlayer)
@@ -124,6 +155,8 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
         if (tank === dummy) {
           hud.message('DESTROYED!', 'Back in a moment', 1.2, '#ff6b4a')
           range.deadT = 0
+        } else if (state.mode === 'hunt' && !tank.isPlayer) {
+          hunt.onBotDeath(tank, attacker, p)
         } else if (!tank.isPlayer && attacker?.isPlayer) {
           if (state.phase === 'fight') {
             const coins = profile.addCoins(duelReward(state.level) * ECONOMY.kill)
@@ -132,8 +165,13 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
             hud.coinGain(coins, project(_p.set(p.x, p.y + 2.5, p.z)))
           }
           const alive = botTanks.filter((b) => b.active && b.alive).length
-          if (alive === 0) slowMo(0.9)
-          else hud.message('DESTROYED!', tank.name, 1.4, '#ff6b4a')
+          if (tank.boss) {
+            // The boss goes down: a gold burst (its coin pile is paid with the duel).
+            fx.upgradeBurst(p.x, p.y + 1, p.z, [3, 2.2, 0.4], true)
+            addShake(0.8)
+          }
+          if (alive === 0) slowMo(tank.boss ? 1.6 : 0.9)
+          else hud.message('DESTROYED!', tank.title ?? tank.name, 1.4, '#ff6b4a')
         }
       },
     }
@@ -178,25 +216,57 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
   // state.level is the duel LEVEL (how many bots, how sharp). A duel is a match: first to
   // MATCH.pointsToWin round wins. Winning a duel pays +1 Win and moves up a level.
 
+  // The duel's lineup (loadout.js duelLineup: bot types, or the boss) takes the field.
   function resetRound() {
     weapons.clear()
     player.reset(SPAWNS.player)
-    const n = botCount(state.level)
+    const lineup = duelLineup(state.level)
     const skill = Math.min(1, (state.level - 1) / BOTS.aimError.rounds)
     brains.clear()
-    const stats = botStats(state.level)
-    const tiers = botTiers(state.level)
-    const power = powerRating(stats)
     botTanks.forEach((t, i) => {
-      const on = i < n
-      t.setActive(on)
-      if (!on) return
-      t.setStats(stats) // shared read-only by this duel's bots
-      t.setLook({ tiers })
-      t.power = power
+      const b = lineup.bots[i]
+      t.setActive(!!b)
+      if (!b) return
+      t.title = b.name
+      t.boss = b.boss
+      t.bossPhase = 0
+      t.raging = false
+      // Shared read-only by bots of a type; the boss gets its own copy (rage changes it).
+      t.setStats(b.boss ? structuredClone(b.stats) : b.stats)
+      t.setLoadout(b.loadout)
+      t.setLook({ tiers: b.tiers, paint: b.paint })
+      applyBoss(t.model, b.boss)
+      if (t.model.glowMats?.boss) t.model.glowMats.boss.emissiveIntensity = 1.2
+      t.power = b.power
       t.reset(SPAWNS.bots[i])
-      brains.set(t, new BotBrain(t, skill))
+      brains.set(t, new BotBrain(t, skill, b))
     })
+  }
+
+  // The boss crosses a phase line (BOSS.phases): its shield bubble goes up; the last one
+  // also enrages it (faster reload and bursts, faster tracks, blazing visor).
+  function bossPhase(t) {
+    t.bossPhase++
+    const p = t.body.translation()
+    t.shieldHp = t.maxHp * BOSS.shieldShare
+    t.supportT = 6
+    t.shieldFlash = 1
+    audio.shieldUp(p, false)
+    fx.upgradeBurst(p.x, p.y + 0.8, p.z, [0.5, 2.2, 3.4], false)
+    addShake(0.35)
+    if (t.bossPhase < BOSS.phases.length) {
+      hud.message('SHIELD UP!', `The ${BOSS.name} is shielded: break through!`, 2, '#43e6ff')
+      return
+    }
+    t.raging = true
+    for (const w of Object.values(t.stats.weapons)) {
+      w.reload *= BOSS.rage.reload
+      if (w.interval) w.interval *= BOSS.rage.interval
+    }
+    t.stats.maxSpeed *= BOSS.rage.maxSpeed
+    if (t.model.glowMats?.boss) t.model.glowMats.boss.emissiveIntensity = 4
+    hud.message(`${BOSS.name.toUpperCase()} ENRAGED!`, 'Faster guns, faster tracks: finish it!', 2.2, '#ff3a2a')
+    audio.bossRoar(p)
   }
 
   function startRound() {
@@ -206,9 +276,13 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
     state.phase = 'intro'
     state.phaseT = 0
     state.clock = MATCH.roundTime
-    const n = botCount(state.level)
-    const title = fresh ? `DUEL ${state.level}` : `ROUND ${state.match.you + state.match.foe + 1}`
-    hud.message(title, n === 1 ? `1 enemy tank · first to ${MATCH.pointsToWin}` : `${n} enemy tanks · first to ${MATCH.pointsToWin}`, GAME.roundIntro, '#ffe14a')
+    // Intro banner: a boss duel / a new bot type gets its own; otherwise who is out there.
+    const lu = duelLineup(state.level)
+    const round = state.match.you + state.match.foe + 1
+    const intro = fresh && lu.intro && lu.intro !== 'soldier' ? BOT_TYPES[lu.intro] : null
+    if (lu.boss) hud.message(fresh ? 'BOSS DUEL' : `BOSS · ROUND ${round}`, `The ${BOSS.name} · first to ${MATCH.pointsToWin}`, GAME.roundIntro, '#ff3a2a')
+    else if (intro) hud.message(`NEW ENEMY: ${intro.name.toUpperCase()}`, intro.blurb, GAME.roundIntro, '#ff9f1c')
+    else hud.message(fresh ? `DUEL ${state.level}` : `ROUND ${round}`, `${fmtLineup(lu)} · first to ${MATCH.pointsToWin}`, GAME.roundIntro, '#ffe14a')
     audio.chime(false)
   }
 
@@ -225,14 +299,15 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
     } else state.match.foe++
     const done = state.match.you >= MATCH.pointsToWin || state.match.foe >= MATCH.pointsToWin
     state.duelWon = done && playerWon
+    const bossDown = playerWon && reason !== 'More armour left' && duelLineup(state.level).boss
     if (done && playerWon) {
-      hud.message('DUEL WON!', '+1 Win', GAME.roundOutro, '#ffd23f')
+      hud.message(bossDown ? `${BOSS.name.toUpperCase()} DEFEATED!` : 'DUEL WON!', bossDown ? '+1 Win · boss loot' : '+1 Win', GAME.roundOutro, '#ffd23f')
       audio.chime(true)
     } else if (done) {
       hud.message('DUEL LOST', 'Shake it off, commander. Again!', GAME.roundOutro, '#ff4a4a')
       audio.defeat()
     } else if (playerWon) {
-      hud.message('ROUND WON', reason, GAME.roundOutro * 0.8, '#7dff8a')
+      hud.message(bossDown ? `${BOSS.name.toUpperCase()} DOWN!` : 'ROUND WON', bossDown ? 'Round won' : reason, GAME.roundOutro * 0.8, '#7dff8a')
       audio.chime(false)
     } else {
       hud.message(reason === 'time' ? 'TIME UP' : 'DESTROYED', reason === 'time' ? 'They had more armour left' : 'Next round…', GAME.respawnDelay, '#ff4a4a')
@@ -241,11 +316,23 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
     state.duelOver = done
   }
 
+  // --- Bot Hunt (hunt.js) ---
+  const hunt = createHunt({ state, player, botTanks, brains, hud, fx, weapons, profile, yard, project, bossPhase })
+  function startHunt(stage) {
+    state.mode = 'hunt'
+    state.level = stage
+    dummy.setActive(false)
+    hud.results(null)
+    state.slowT = 0
+    hunt.start(Math.max(1, Math.min(saved.hunt.top, Math.round(stage))))
+  }
+
   // The duel is settled: pay it, then the results screen waits for the player.
   function showResults() {
     const won = state.duelWon
     const level = state.level
-    const duelCoins = profile.addCoins(won ? duelReward(level) : duelReward(level) * ECONOMY.lossShare)
+    const boss = isBossLevel(level)
+    const duelCoins = profile.addCoins(won ? duelReward(level) * (boss ? BOSS.reward : 1) : duelReward(level) * ECONOMY.lossShare)
     if (won) profile.winDuel(level)
     const e = state.earn
     state.phase = 'results'
@@ -256,7 +343,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
       rows: [
         { label: 'Tanks destroyed', count: e.kills, coins: e.killCoins },
         { label: 'Rounds won', count: e.rounds, coins: e.roundCoins },
-        { label: won ? 'Duel won' : 'Duel fought', count: null, coins: duelCoins },
+        { label: won ? (boss ? `${BOSS.name} defeated` : 'Duel won') : 'Duel fought', count: null, coins: duelCoins },
       ],
       total: e.killCoins + e.roundCoins + duelCoins,
       winsGained: won ? 1 : 0,
@@ -267,6 +354,8 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
   // A fresh duel at `level` (any unlocked one: 1..saved.round; default the top one), from
   // the Launch Pad or Next / Retry on the results.
   function startDuel(level = saved.round) {
+    state.mode = 'duel'
+    hunt.stop()
     state.level = Math.max(1, Math.min(saved.round, Math.round(level)))
     dummy.setActive(false)
     hud.results(null)
@@ -283,6 +372,8 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
 
   // The player drives round the Hub (flow.js): no bots, no rounds, no clock.
   function enterHub(spawn) {
+    state.mode = 'duel'
+    hunt.stop()
     hud.results(null)
     hud.tutorial(null)
     weapons.clear()
@@ -334,12 +425,16 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
     onTutorialDone,
     startDuel,
     nextDuel,
+    startHunt,
+    profile,
+    hunt,
+    // Results' Next / Retry: the next duel or stage.
+    next: () => (state.mode === 'hunt' ? state.phase === 'results' && hunt.next() : nextDuel()),
     enterHub,
     enterRange,
     rangeStats,
     targetHit: () => range.hits++,
     dummy,
-    botCount,
     // The level the next duel will be (Launch Pad / results).
     get nextLevel() {
       return saved.round
@@ -367,15 +462,19 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
       }
       // Bots only fight during the fight phase; otherwise they idle.
       const fighting = state.phase === 'fight'
-      for (const brain of brains.values()) brain.update(dt, fighting ? player : null, weapons.projectiles)
+      const target = state.mode === 'hunt' ? hunt.target : fighting ? player : null
+      for (const brain of brains.values()) brain.update(dt, target, weapons.projectiles)
 
-      if (state.phase === 'intro' && state.phaseT > GAME.roundIntro) {
+      if (state.mode === 'hunt') {
+        if (state.phase !== 'results') hunt.update(dt, realDt, performance.now() / 1000)
+      } else if (state.phase === 'intro' && state.phaseT > GAME.roundIntro) {
         state.phase = 'fight'
         state.phaseT = 0
         hud.message('FIGHT!', '', 1, '#ff5b4a')
       } else if (state.phase === 'fight') {
         state.clock = Math.max(0, state.clock - dt)
         const foes = [...brains.keys()]
+        for (const t of foes) if (t.boss && t.alive && t.bossPhase < BOSS.phases.length && t.hp <= t.maxHp * BOSS.phases[t.bossPhase]) bossPhase(t)
         const left = foes.filter((t) => t.alive).length
         if (!player.alive) endRound(false, 'destroyed')
         else if (left === 0) endRound(true, 'Enemy destroyed')
@@ -391,7 +490,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
       }
 
       // First duel: the commander sends you off (banner, no progress bar).
-      const firstDuel = !saved.firstDuelDone && state.phase !== 'tutorial' && state.match.you + state.match.foe === 0 && (state.phase === 'intro' || (state.phase === 'fight' && state.phaseT < 6))
+      const firstDuel = state.mode === 'duel' && !saved.firstDuelDone && state.phase !== 'tutorial' && state.match.you + state.match.foe === 0 && (state.phase === 'intro' || (state.phase === 'fight' && state.phaseT < 6))
       if (firstDuel) hud.tutorial({ title: 'Your first duel', line: 'Beat the bot to win your first duel. Good luck, commander!', progress: 0, noBar: true, salute: true })
       else if (state.wasFirstDuel) hud.tutorial(null)
       state.wasFirstDuel = firstDuel
@@ -404,8 +503,12 @@ export function createGame({ scene, fx, weapons, hud, project, profile }) {
       }
 
       const inDuel = state.phase !== 'tutorial' && state.phase !== 'hub' && state.phase !== 'range'
-      hud.setBoard({ show: inDuel, you: state.match.you, foe: state.match.foe, time: state.phase === 'intro' ? MATCH.roundTime : state.clock, pfp: bloxity.getPfp() })
-      const label = state.phase === 'hub' ? 'Hub' : state.phase === 'range' ? 'Test Range' : inDuel ? `Duel ${state.level}` : 'Boot camp'
+      // Boss health bar (top centre): armour, the shield on top, the phase lines.
+      const boss = inDuel && state.phase !== 'results' ? botTanks.find((t) => t.active && t.boss) : null
+      hud.bossBar(boss ? { name: BOSS.name, hp: boss.alive ? boss.hp : 0, max: boss.maxHp, shield: boss.shieldHp, phases: BOSS.phases, raging: boss.raging } : null)
+      hud.setHunt(inDuel && state.mode === 'hunt' && state.phase !== 'results' ? hunt.board() : null)
+      hud.setBoard({ show: inDuel && state.mode === 'duel', you: state.match.you, foe: state.match.foe, time: state.phase === 'intro' ? MATCH.roundTime : state.clock, pfp: bloxity.getPfp() })
+      const label = state.phase === 'hub' ? 'Hub' : state.phase === 'range' ? 'Test Range' : inDuel ? (state.mode === 'hunt' ? `Bot Hunt ${hunt.stage}` : `Duel ${state.level}`) : 'Boot camp'
       hud.setScore({ wins: saved.wins, coins: saved.coins, power: player.power, label })
     },
   }

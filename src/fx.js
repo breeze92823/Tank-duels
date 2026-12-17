@@ -547,6 +547,12 @@ export function createFx(scene, preset) {
       }
     },
 
+    // Rocket / missile exhaust, once per tick: a hot spark, and a smoke puff every other call.
+    rocketTrail(x, y, z, smokeToo) {
+      fire.spawn(x, y, z, (rand() - 0.5) * 0.4, (rand() - 0.5) * 0.4, (rand() - 0.5) * 0.4, { life: 0.18, size0: 0.7, size1: 0.2, alpha: 1, color0: [3.2, 1.8, 0.5], color1: [1.4, 0.3, 0.05], drag: 2 })
+      if (smokeToo) smoke.spawn(x, y, z, 0, 0.3, 0, { life: 1.1, size0: 0.4, size1: 1.6, alpha: 0.4, color0: [0.75, 0.73, 0.7], color1: [0.85, 0.85, 0.85], drag: 1.5, lift: 0.4 })
+    },
+
     // Napalm splash: a whoomph of flame and burning droplets.
     napalmBurst(x, y, z, blue = false) {
       for (let i = 0; i < 26; i++) {

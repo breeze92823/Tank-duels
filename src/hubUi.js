@@ -21,8 +21,8 @@ function onTap(e, fn) {
 }
 
 const MODES = [
-  { id: 'duel', name: 'Duel', icon: '⚔️', live: true },
-  { id: 'botHunt', name: 'Bot Hunt', icon: '🤖', live: false, blurb: 'Waves of bots and a boss every 5th stage.' },
+  { id: 'duel', name: 'Duel', icon: '⚔️', live: true, unit: 'Duel' },
+  { id: 'botHunt', name: 'Bot Hunt', icon: '🤖', live: true, unit: 'Stage' },
   { id: 'ffa', name: 'Free-for-All', icon: '💥', live: false, blurb: 'Everyone vs everyone on a big shrinking map.' },
 ]
 
@@ -84,7 +84,7 @@ export function createHubUi({ onInteract } = {}) {
       act.classList.toggle('locked', !zone.open)
     },
 
-    // info: { top, yourPower, levelInfo(L) -> { enemies, enemyPower (team), reward } };
+    // info: { yourPower, modes: { duel | botHunt: { top, levelInfo(L) -> { enemies (text), boss, enemyPower (team), reward, stars? } } } };
     // handlers: { onPick(id, viaPointer, level), onClose() }. The Duel card has a level
     // stepper (1..top, starts at top; arrow keys too) for replaying easier duels.
     openModes(info, handlers) {
@@ -93,29 +93,35 @@ export function createHubUi({ onInteract } = {}) {
       modes.innerHTML = ''
       for (const m of MODES) {
         const card = el('div', `mode${m.live ? '' : ' locked'}`)
-        if (m.id === 'duel') {
+        const mi = info.modes?.[m.id]
+        if (m.live && mi) {
+          // A level / stage stepper (1..top, starts at top; the arrow keys step the Duel card).
           card.innerHTML = `<div class="icon">${m.icon}</div><div class="stepper"><button class="step tap" type="button" aria-label="Easier">◀</button><div class="name outlined"></div><button class="step tap" type="button" aria-label="Harder">▶</button></div><div class="blurb"></div><div class="power"><span class="you"></span><span class="foe"></span></div><div class="reward"></div><button class="play tap" type="button">Play</button>`
+          let lvl = 1
           const show = (L) => {
-            pickLevel = Math.max(1, Math.min(info.top, L))
-            const d = info.levelInfo(pickLevel)
+            lvl = Math.max(1, Math.min(mi.top, L))
+            if (m.id === 'duel') pickLevel = lvl
+            const d = mi.levelInfo(lvl)
             const odds = info.yourPower >= d.enemyPower * 1.1 ? 'good' : info.yourPower >= d.enemyPower * 0.9 ? 'even' : 'hard'
-            card.querySelector('.name').textContent = `${m.name} ${pickLevel}${pickLevel === info.top ? '' : ' (replay)'}`
-            card.querySelector('.blurb').textContent = `${d.enemies === 1 ? '1 enemy tank' : `${d.enemies} enemy tanks`} · first to 3 rounds`
+            const stars = d.stars !== undefined ? ` ${'★'.repeat(d.stars)}${'☆'.repeat(3 - d.stars)}` : ''
+            card.querySelector('.name').textContent = `${m.id === 'duel' ? m.name : m.unit} ${lvl}${d.boss ? ' · BOSS' : ''}${lvl === mi.top || stars ? '' : ' (replay)'}${stars}`
+            card.querySelector('.blurb').textContent = m.id === 'duel' ? `${d.enemies} · first to 3 rounds` : `${m.name} · ${d.enemies}`
+            card.classList.toggle('boss', !!d.boss)
             const pw = card.querySelector('.power')
             pw.className = `power ${odds}`
             pw.querySelector('.you').textContent = `You ⚡${formatCoins(info.yourPower)}`
             pw.querySelector('.foe').textContent = `Enemy ⚡${formatCoins(d.enemyPower)}`
-            card.querySelector('.reward').innerHTML = `Win pays <b>${formatCoins(d.reward)}</b> coins + kills`
+            card.querySelector('.reward').innerHTML = m.id === 'duel' ? `Win pays <b>${formatCoins(d.reward)}</b> coins${d.boss ? ' (boss loot)' : ''} + kills` : `Clear pays <b>${formatCoins(d.reward)}</b> + kills${d.stars ? '' : ' · <b>+1 Win</b>'}`
             const [down, up] = card.querySelectorAll('.step')
-            down.disabled = pickLevel <= 1
-            up.disabled = pickLevel >= info.top
+            down.disabled = lvl <= 1
+            up.disabled = lvl >= mi.top
           }
-          stepLevel = (d) => show(pickLevel + d)
+          if (m.id === 'duel') stepLevel = (d) => show(pickLevel + d)
           const [down, up] = card.querySelectorAll('.step')
-          onTap(down, () => stepLevel(-1))
-          onTap(up, () => stepLevel(1))
-          show(info.top)
-          onTap(card.querySelector('.play'), (ev) => handlers.onPick('duel', ev.pointerType === 'mouse', pickLevel))
+          onTap(down, () => show(lvl - 1))
+          onTap(up, () => show(lvl + 1))
+          show(mi.top)
+          onTap(card.querySelector('.play'), (ev) => handlers.onPick(m.id, ev.pointerType === 'mouse', lvl))
         } else {
           card.innerHTML = `<div class="icon">${m.icon}</div><div class="name outlined">${m.name}</div><div class="blurb">${m.blurb}</div><div class="soon">Coming soon</div>`
         }

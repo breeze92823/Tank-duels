@@ -8,6 +8,10 @@
 // off when too close; steer away from walls; detour (and maybe hop) when stuck.
 // Aim leads the target by its velocity over the shell's flight time, plus a
 // wandering error. Incoming shells may trigger a dash or a jump.
+// Bot types (config BOT_TYPES, loadout.js duelLineup -> `bot`): their own range band,
+// extra dodging, rushing in (boost) when far. Support items: an attack drone is set off
+// when the target is in its range and in sight, a shield when hit, a repair when below
+// half armour. The boss never presses its own (game.js raises its phase shields).
 import { Vector3 } from 'three'
 import { ARENA, BOTS } from './config.js'
 import { segmentClear } from './physics.js'
@@ -16,9 +20,17 @@ const lerp = (a, b, t) => a + (b - a) * t
 const _v = new Vector3()
 
 export class BotBrain {
-  constructor(tank, skill) {
+  // bounds: the yard the bot keeps off the walls of ({ x, z, half }; default the arena).
+  constructor(tank, skill, bot = null, bounds = null) {
+    this.bounds = bounds ?? { x: 0, z: 0, half: ARENA.half }
     this.tank = tank
     this.skill = skill
+    this.range = bot?.range ?? BOTS.preferredRange
+    this.dodgeBonus = bot?.dodge ?? 0
+    this.rush = !!bot?.rush
+    this.boss = !!bot?.boss
+    this.lastHp = tank.hp
+    this.hurtT = 0
     this.orbit = Math.random() < 0.5 ? 1 : -1
     this.orbitT = 2 + Math.random() * 3
     this.errT = 0
@@ -75,7 +87,7 @@ export class BotBrain {
       this.orbit = -this.orbit
       this.orbitT = 2.5 + Math.random() * 4
     }
-    const [near, far] = BOTS.preferredRange
+    const [near, far] = this.range
     let wx = 0
     let wz = 0
     if (!this.los || dist > far) {
@@ -89,9 +101,11 @@ export class BotBrain {
       wz = ux * this.orbit + uz * 0.15
     }
     // Keep off the walls.
-    const edge = ARENA.half - 12
-    if (Math.abs(p.x) > edge) wx -= Math.sign(p.x) * 1.5
-    if (Math.abs(p.z) > edge) wz -= Math.sign(p.z) * 1.5
+    const edge = this.bounds.half - 12
+    const lx = p.x - this.bounds.x
+    const lz = p.z - this.bounds.z
+    if (Math.abs(lx) > edge) wx -= Math.sign(lx) * 1.5
+    if (Math.abs(lz) > edge) wz -= Math.sign(lz) * 1.5
 
     // Stuck: wanting to move but not moving.
     const speed = Math.hypot(t.body.linvel().x, t.body.linvel().z)
@@ -118,11 +132,21 @@ export class BotBrain {
     c.mag = 1
 
     // --- Boost when far away ---
-    if (dist > 50 && t.boostCd <= 0 && Math.random() < dt * 0.5) c.boost = true
+    if (dist > (this.rush ? far + 6 : 50) && t.boostCd <= 0 && Math.random() < dt * (this.rush ? 2 : 0.5)) c.boost = true
+
+    // --- Support item ---
+    if (t.hp < this.lastHp) this.hurtT = 1.2
+    this.lastHp = t.hp
+    this.hurtT -= dt
+    const sup = !this.boss && t.loadout.support
+    if (sup && t.supportCd <= 0) {
+      const s = t.weaponSpec(sup)
+      if ((s.role === 'attack' && this.los && dist < s.range) || (s.role === 'shield' && this.hurtT > 0) || (s.role === 'repair' && t.hp < t.maxHp * 0.5)) t.supportReq = true
+    }
 
     // --- Aim: lead + wandering error ---
     const spec = t.weaponSpec(t.weapon)
-    const flight = dist / spec.speed
+    const flight = spec.speed > 0 ? dist / spec.speed : 0 // mines have no flight to lead
     this.errT -= dt
     if (this.errT <= 0) {
       this.errT = 0.5 + Math.random() * 0.6
@@ -132,19 +156,24 @@ export class BotBrain {
     const lead = lerp(0.4, 1, this.skill)
     t.aim.set(tp.x + tv.x * flight * lead, tp.y + 0.2, tp.z + tv.z * flight * lead).add(this.err)
 
-    // --- Weapon choice ---
-    const [nMin, nMax] = BOTS.napalmRange
-    if (!this.napalmMode && t.ammo.napalm > 0 && dist > nMin && dist < nMax && this.los && Math.random() < dt * 0.18) this.napalmMode = true
-    if (this.napalmMode && t.ammo.napalm === 0) this.napalmMode = false
-    t.weapon = this.napalmMode ? 'napalm' : 'cannon'
+    // --- Weapon choice: the main gun, switching to the secondary when it is loaded and the
+    // target sits in its range band (BOTS.napalmRange) ---
+    const sec = t.loadout.secondary
+    const [nMin, nMax] = t.weaponSpec(sec).botRange ?? BOTS.napalmRange
+    if (!this.napalmMode && t.ammo[sec] > 0 && dist > nMin && dist < nMax && this.los && Math.random() < dt * 0.18) this.napalmMode = true
+    if (this.napalmMode && t.ammo[sec] === 0) this.napalmMode = false
+    t.weapon = this.napalmMode ? sec : t.loadout.main
 
     // --- Fire when lined up ---
     this.fireDelay -= dt
     const aimed = (t.aimError ?? 1) < 0.06
-    if (this.los && aimed && t.ammo[t.weapon] > 0 && this.fireDelay <= 0) {
+    // Mines need no aim: they drop whenever the target is close (behind, usually).
+    const ws = t.weaponSpec(t.weapon)
+    if (((this.los && aimed) || ws.kind === 'mine') && t.ammo[t.weapon] > 0 && this.fireDelay <= 0) {
       c.fire = true
-      // Early rounds pause between shots so a new player has time to react.
-      this.fireDelay = lerp(1.6, 0.35, this.skill) + Math.random() * lerp(1.8, 0.4, this.skill)
+      // Early rounds pause between shots so a new player has time to react; a rapid-fire
+      // gun (spec.interval) empties its magazine in one burst, then pauses.
+      this.fireDelay = ws.interval && t.ammo[t.weapon] > 1 ? ws.interval : lerp(1.6, 0.35, this.skill) + Math.random() * lerp(1.8, 0.4, this.skill)
     }
 
     // --- Dodge incoming shells ---
@@ -172,7 +201,7 @@ export class BotBrain {
         const miss = Math.sqrt(Math.max(0, _v.lengthSq() - along * along))
         if (miss < 3.5) {
           this.dodgeCd = 1.2
-          if (Math.random() < this.stat(BOTS.dodgeChance) && (t.dashCd <= 0 || t.jumpCd <= 0)) this.pendingDodge = Math.min(along / vl - 0.08, this.stat(BOTS.reaction))
+          if (Math.random() < this.stat(BOTS.dodgeChance) + this.dodgeBonus && (t.dashCd <= 0 || t.jumpCd <= 0)) this.pendingDodge = Math.min(along / vl - 0.08, this.stat(BOTS.reaction))
           break
         }
       }

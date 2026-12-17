@@ -310,7 +310,7 @@ export const HUB = {
     { id: 'armory', name: 'ARMORY', x: -31, z: 13, color: '#e8443a', open: true },
     { id: 'rocketBay', name: 'ROCKET BAY', x: 31, z: -13, color: '#9b5bff', open: true },
     { id: 'paint', name: 'PAINT SHOP', x: 31, z: 13, color: '#20c997', open: true },
-    { id: 'drones', name: 'DRONE HANGAR', x: -21, z: 33, color: '#3aa0ff', open: false },
+    { id: 'drones', name: 'DRONE HANGAR', x: -21, z: 33, color: '#3aa0ff', open: true },
     { id: 'testRange', name: 'TEST RANGE', x: 21, z: 33, color: '#ffd23f', open: true }, // drives you to the Test Range (RANGE)
   ],
   stallPad: 7.2, // m in front of a booth's counter: the turntable pad (its zone centre)
@@ -418,9 +418,54 @@ export const TANK = {
 }
 
 // --- Weapons (weapons.js) --------------------------------------------------------
+// Every weapon is data: what it does is chosen by these fields, never by its id.
+//   slot: 'main' | 'secondary' (which hotbar slot / loadout entry it goes in)
+//   kind: how a round flies: 'shell' (ballistic, aimed straight) | 'lob' (mortar arc to
+//         the aimed spot, lobAim.js preview)
+//   damageType: how armour takes it (damage.js): 'kinetic' (ricochets, penetrates, knocks
+//         parts off) | 'fire' (no ricochet, scorch + flames on the hull)
+//   mount: which gun on the turret shows while it is selected: 'barrel' | 'launcher'
+//   (its slot's upgrade line, UPGRADES.lines main / secondary, scales it and sets its Mk tier)
+//   icon: hotbar icon (hud.js ICON); sound: audio.js function fired with it
+//   impact: 'blast' (explosion fx) | 'pools' (napalm burst + burning pools)
+//   kind also: 'rocket' (flies straight under thrust, rocket look + exhaust trail; `spreadDeg`
+//         jitter) | 'missile' (a rocket that steers onto `tank.lockTarget` at `turnRate`
+//         rad/s) | 'mine' (dropped behind the hull; arms after `armTime`, blows up when an
+//         enemy comes within `triggerRadius`; at most `maxMines` each, `mineLife` s)
+//   lockOn: holding the trigger (`charge` s) locks onto the enemy nearest the aim inside
+//         `lockCone` rad / `lockRange` m; chargeFirst: only the magazine's first round charges
+//   mount also 'none' (the barrel stays up: mines drop from the hull); blastScale: explosion size
+//   botRange: [min, max] m at which bots switch to this secondary (default BOTS.napalmRange)
+//   kind also: 'pellets' (`pellets` shells in a `spreadDeg` cone) | 'beam' (hold to charge for
+//         `charge` s, then an instant ray to `range` that passes through up to `pierce`
+//         tanks, each one after the first taking `pierceFalloff` x)
+//   damageType also: 'energy' (never ricochets, ignores slope, penetrates) | 'explosive'
+//         (rockets, mines: never ricochets, ignores slope, hits the deck harder)
+//   interval: s between shots inside a magazine (rapid fire); twin: alternate two barrels
+//   caliber: 'small' (smaller holes, no parts knocked off per round); shellScale: round size
+//   muzzle: barrel length to the muzzle (m); impact also 'spark' (small hit, no explosion)
+//   trail: 'smoke' | 'fire' | 'none' (fx.shellTrail); flash: muzzle flash s; shake: firer's camera kick
+//   Arsenal (shop.js): price (Coins) + wins (Wins needed) to unlock, 0 = everyone's from the
+//   start; blurb. Looks (tankKits.js): glow (kit glow colour per Mk tier), baseLook (Mk I is
+//   the model's own barrel / launcher), blueFrom (fire burns blue from this Mk tier).
 export const WEAPONS = {
   cannon: {
     name: 'Cannon',
+    blurb: 'Heavy shell with a splash. Hits hard, reloads slowly.',
+    price: 0,
+    wins: 0,
+    glow: ['#ffffff', '#ffd23f', '#ff8a1f', '#43e6ff', '#c45bff'], // barrel rings / heat
+    baseLook: true,
+    slot: 'main',
+    kind: 'shell',
+    damageType: 'kinetic',
+    mount: 'barrel',
+    icon: 'cannon',
+    sound: 'cannonFire',
+    impact: 'blast',
+    trail: 'smoke',
+    flash: 0.07,
+    shake: 0.28,
     speed: 115, // m/s muzzle velocity
     gravity: 9.8, // shell drop (the barrel elevates to compensate)
     magazine: 1,
@@ -433,11 +478,126 @@ export const WEAPONS = {
     recoil: 70, // impulse back along the barrel at the trunnions: a hard rock back on the springs
     life: 3,
   },
+  // --- Main-gun sidegrades (Phase 2 milestone 3): about the cannon's output, played differently.
+  autocannon: {
+    name: 'Twin Autocannon',
+    blurb: 'A fast stream of small shells from two barrels. Hold to fire.',
+    price: 4000,
+    wins: 3,
+    glow: ['#ffd23f', '#ffd23f', '#ff8a1f', '#43e6ff', '#7dff8a'],
+    slot: 'main',
+    kind: 'shell',
+    damageType: 'kinetic',
+    caliber: 'small',
+    mount: 'barrel',
+    icon: 'autocannon',
+    sound: 'autocannonFire',
+    impact: 'spark',
+    trail: 'none',
+    flash: 0.04,
+    shake: 0.05,
+    shellScale: 0.5,
+    twin: true,
+    muzzle: 3.2,
+    speed: 160,
+    gravity: 9.8,
+    magazine: 12,
+    interval: 0.1, // ~10 rounds a second
+    reload: 2.0, // after the last shot
+    damage: 6.5,
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 9,
+    splashImpulse: 0,
+    recoil: 9,
+    life: 2,
+  },
+  railgun: {
+    name: 'Railgun',
+    blurb: 'Hold to charge, then an instant beam that pierces tanks and never glances off.',
+    price: 15000,
+    wins: 16,
+    glow: ['#7fe3ff', '#7fe3ff', '#43e6ff', '#c45bff', '#ffffff'],
+    slot: 'main',
+    kind: 'beam',
+    damageType: 'energy',
+    mount: 'barrel',
+    icon: 'railgun',
+    sound: 'railFire',
+    impact: 'spark',
+    trail: 'none',
+    flash: 0.09,
+    shake: 0.42,
+    muzzle: 3.5,
+    speed: 1e4, // instant: bots lead by nothing
+    gravity: 0,
+    charge: 0.8, // s of holding fire
+    range: 320,
+    pierce: 3,
+    pierceFalloff: 0.7,
+    magazine: 1,
+    reload: 2.0,
+    damage: 56,
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 130,
+    splashImpulse: 0,
+    recoil: 95,
+    life: 0,
+  },
+  flak: {
+    name: 'Flak Shotgun',
+    blurb: 'A cone of pellets: brutal up close, weak at range.',
+    price: 7000,
+    wins: 8,
+    glow: ['#ff8a1f', '#ff8a1f', '#ff5a3a', '#ff5a3a', '#ffd23f'],
+    slot: 'main',
+    kind: 'pellets',
+    damageType: 'kinetic',
+    caliber: 'small',
+    mount: 'barrel',
+    icon: 'flak',
+    sound: 'flakFire',
+    impact: 'spark',
+    trail: 'none',
+    flash: 0.09,
+    shake: 0.32,
+    shellScale: 0.4,
+    muzzle: 2.4,
+    pellets: 9,
+    spreadDeg: 6,
+    speed: 95,
+    gravity: 6,
+    magazine: 1,
+    reload: 2.2,
+    damage: 5.5, // per pellet
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 11,
+    splashImpulse: 0,
+    recoil: 75,
+    life: 0.5, // ~45 m: it is a short-range gun
+  },
   napalm: {
     name: 'Napalm',
+    blurb: 'Lobbed canister that leaves burning pools. Area denial.',
+    price: 0,
+    wins: 0,
+    glow: ['#ff8a1f', '#ff8a1f', '#ff8a1f', '#ff8a1f', '#4aa8ff'],
+    baseLook: true,
+    blueFrom: 4,
+    slot: 'secondary',
+    kind: 'lob',
+    damageType: 'fire',
+    mount: 'launcher',
+    icon: 'napalm',
+    sound: 'napalmLaunch',
+    impact: 'pools',
+    trail: 'fire',
+    flash: 0.04,
+    shake: 0.12,
     // A lobbed mortar round: it flies a high arc to the aimed spot (shown as a dotted arc
     // and a red landing circle), clamped to [minRange, maxRange].
-    lob: true,
     speed: 52, // only used by the bots' lead estimate
     gravity: 20,
     minRange: 6,
@@ -462,6 +622,229 @@ export const WEAPONS = {
     burnTime: 6,
     dps: 15,
   },
+  // --- Secondary sidegrades (Phase 2 milestone 4) ---
+  rocketPod: {
+    name: 'Rocket Pod',
+    blurb: 'A salvo of six unguided rockets. Hold to fire them all.',
+    price: 5000,
+    wins: 5,
+    glow: ['#ff8a1f', '#ff8a1f', '#ffd23f', '#ffd23f', '#ff4a3a'],
+    slot: 'secondary',
+    kind: 'rocket',
+    damageType: 'explosive',
+    mount: 'launcher',
+    icon: 'rocketPod',
+    sound: 'rocketLaunch',
+    impact: 'blast',
+    blastScale: 0.5,
+    trail: 'rocket',
+    flash: 0.05,
+    shake: 0.1,
+    muzzle: 1.4,
+    speed: 75,
+    gravity: 2,
+    spreadDeg: 1.8,
+    magazine: 6,
+    interval: 0.09,
+    reload: 6,
+    damage: 13,
+    splashRadius: 2.6,
+    splashDamage: 7,
+    impulse: 28,
+    splashImpulse: 26,
+    recoil: 10,
+    life: 2.2,
+    botRange: [14, 55],
+  },
+  homing: {
+    name: 'Homing Missiles',
+    blurb: 'Hold to lock onto a tank, then two missiles curve onto it.',
+    price: 9000,
+    wins: 10,
+    glow: ['#ff4a3a', '#ff4a3a', '#ff4a3a', '#ff6ad5', '#ffffff'],
+    slot: 'secondary',
+    kind: 'missile',
+    damageType: 'explosive',
+    mount: 'launcher',
+    icon: 'homing',
+    sound: 'missileLaunch',
+    chargeSound: 'lockOn',
+    impact: 'blast',
+    blastScale: 0.7,
+    trail: 'rocket',
+    flash: 0.05,
+    shake: 0.14,
+    muzzle: 1.4,
+    lockOn: true,
+    chargeFirst: true,
+    charge: 0.8,
+    lockCone: 0.35, // rad either side of the aim
+    lockRange: 140,
+    turnRate: 2.6,
+    speed: 52,
+    gravity: 0,
+    magazine: 2,
+    interval: 0.28,
+    reload: 7,
+    damage: 26,
+    splashRadius: 3,
+    splashDamage: 10,
+    impulse: 45,
+    splashImpulse: 40,
+    recoil: 14,
+    life: 5,
+    botRange: [18, 110],
+  },
+  mines: {
+    name: 'Mine Layer',
+    blurb: 'Drops mines behind you. They arm in a second and blow up under chasers.',
+    price: 6500,
+    wins: 7,
+    glow: ['#ffd23f', '#ffd23f', '#ff8a1f', '#ff4a3a', '#ff4a3a'],
+    slot: 'secondary',
+    kind: 'mine',
+    damageType: 'explosive',
+    mount: 'none',
+    icon: 'mines',
+    sound: 'mineDrop',
+    impact: 'blast',
+    blastScale: 0.85,
+    trail: 'none',
+    flash: 0,
+    shake: 0.04,
+    muzzle: 0,
+    speed: 0,
+    gravity: 0,
+    magazine: 3,
+    interval: 0.4,
+    reload: 8,
+    damage: 0,
+    splashRadius: 3.6,
+    splashDamage: 42,
+    impulse: 0,
+    splashImpulse: 150, // throws the tank up
+    recoil: 0,
+    life: 0,
+    armTime: 1,
+    triggerRadius: 2.8,
+    maxMines: 6,
+    mineLife: 30,
+    botRange: [0, 22],
+  },
+  // --- Support (Phase 2 milestone 5): slot 'support', the Drone Hangar. Not fired with the
+  // trigger: support.js runs them, and the Support button (R / its hotbar slot) triggers
+  // the active part: role 'attack' (a drone that orbits and zaps the nearest enemy every
+  // `interval` s within `range`; active: `rateBoost` x fire rate for `duration` s),
+  // 'repair' (active: heals `heal` x max armour over `duration` s), 'shield' (active: a
+  // bubble that soaks `absorb` damage for `duration` s). `cooldown` s between uses.
+  attackDrone: {
+    name: 'Attack Drone',
+    blurb: 'Orbits your tank and zaps the nearest enemy. Press Support for a burst of rapid fire.',
+    price: 6000,
+    wins: 4,
+    glow: ['#ff4a3a', '#ff4a3a', '#ff8a1f', '#ff8a1f', '#ffd23f'],
+    slot: 'support',
+    kind: 'support',
+    role: 'attack',
+    damageType: 'energy',
+    caliber: 'small',
+    mount: 'none',
+    icon: 'attackDrone',
+    sound: null,
+    impact: 'spark',
+    trail: 'none',
+    damage: 4,
+    interval: 0.6,
+    range: 45,
+    rateBoost: 2.5,
+    duration: 5,
+    cooldown: 18,
+    magazine: 1,
+    reload: 1,
+    speed: 0,
+    gravity: 0,
+    life: 0,
+    muzzle: 0,
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 4,
+    splashImpulse: 0,
+    recoil: 0,
+  },
+  repairDrone: {
+    name: 'Repair Drone',
+    blurb: 'Press Support: it patches your armour back up over a few seconds.',
+    price: 5000,
+    wins: 6,
+    glow: ['#5be37b', '#5be37b', '#7dff8a', '#7dff8a', '#c8ff5a'],
+    slot: 'support',
+    kind: 'support',
+    role: 'repair',
+    damageType: 'energy',
+    mount: 'none',
+    icon: 'repairDrone',
+    sound: null,
+    impact: 'spark',
+    trail: 'none',
+    damage: 0,
+    heal: 0.3, // of max armour
+    duration: 4,
+    cooldown: 22,
+    magazine: 1,
+    reload: 1,
+    speed: 0,
+    gravity: 0,
+    life: 0,
+    muzzle: 0,
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 0,
+    splashImpulse: 0,
+    recoil: 0,
+  },
+  shield: {
+    name: 'Shield Bubble',
+    blurb: 'Press Support: a bubble soaks up incoming damage for a few seconds.',
+    price: 8000,
+    wins: 12,
+    glow: ['#43e6ff', '#43e6ff', '#7fe3ff', '#7fe3ff', '#c45bff'],
+    slot: 'support',
+    kind: 'support',
+    role: 'shield',
+    damageType: 'energy',
+    mount: 'none',
+    icon: 'shield',
+    sound: null,
+    impact: 'spark',
+    trail: 'none',
+    damage: 0,
+    absorb: 60,
+    duration: 4,
+    cooldown: 20,
+    magazine: 1,
+    reload: 1,
+    speed: 0,
+    gravity: 0,
+    life: 0,
+    muzzle: 0,
+    splashRadius: 0,
+    splashDamage: 0,
+    impulse: 0,
+    splashImpulse: 0,
+    recoil: 0,
+  },
+}
+
+// Weapon slots, in hotbar order (keys 1, 2; the Speed boost is slot 3), and what every
+// tank carries unless told otherwise (tank.loadout).
+export const SLOTS = ['main', 'secondary']
+// support: a Drone Hangar item (WEAPONS slot 'support'), null = none (nobody starts with one).
+export const DEFAULT_LOADOUT = { main: 'cannon', secondary: 'napalm', support: null }
+// Arsenal teasers: weapons still to come, shown greyed out ("Coming soon") per slot.
+// Remove an entry when its weapon lands in WEAPONS.
+export const COMING_WEAPONS = {
+  main: [],
+  secondary: [],
 }
 
 // --- Bots (bots.js) ------------------------------------------------------------------
@@ -477,6 +860,160 @@ export const BOTS = {
   hp: 100,
   colors: { hull: '#9a6b4a', dark: '#6e4a33', light: '#b98a63' },
   flag: ['#8a2a22', '#1d1d1d', '#ffd23f'],
+}
+
+// --- Bot types (Phase 2 milestone 6: loadout.js duelLineup, bots.js, game.js) ----------
+// Each duel bot is one of these. A type is a loadout, multipliers on its armour (`hp`) and
+// driving (`drive`: any loadout.js DRIVE_KEYS), how it fights (`range` = the distance it
+// keeps [near, far], `dodge` = extra dodge chance, `rush` = boosts in when far) and a paint.
+// Its weapon damage is then scaled so its Power matches a standard (soldier) bot of the same
+// duel level: types change how a duel plays, not how hard it is (the economy sim's tuning
+// holds). `from` = first duel level it can appear at (that duel introduces it: it is bot 1
+// and the intro banner says so), `weight` = how often it is picked after that.
+export const BOT_TYPES = {
+  soldier: {
+    name: 'Soldier',
+    blurb: 'Cannon and napalm',
+    from: 1,
+    huntFrom: 1,
+    weight: 2,
+    loadout: { main: 'cannon', secondary: 'napalm', support: null },
+    hp: 1,
+    drive: {},
+    range: [22, 38],
+    paint: { hull: '#9a6b4a', dark: '#6e4a33', light: '#b98a63', flag: ['#8a2a22', '#1d1d1d', '#ffd23f'] },
+  },
+  scout: {
+    name: 'Scout',
+    blurb: 'Fast and fragile. Drops mines',
+    from: 3,
+    huntFrom: 1,
+    weight: 2,
+    loadout: { main: 'autocannon', secondary: 'mines', support: null },
+    hp: 0.7,
+    drive: { maxSpeed: 1.3, accel: 1.3, turnRate: 1.25, turnAccel: 1.25, dashCooldown: 0.7 },
+    range: [10, 24],
+    dodge: 0.15,
+    paint: { hull: '#d9b23a', dark: '#9c7c1c', light: '#ecd070', flag: ['#1d1d1d', '#d9b23a', '#ff4a3a'] },
+  },
+  brawler: {
+    name: 'Brawler',
+    blurb: 'Tough. Charges in with a flak shotgun',
+    from: 5,
+    huntFrom: 2,
+    weight: 2,
+    loadout: { main: 'flak', secondary: 'napalm', support: null },
+    hp: 1.4,
+    drive: { maxSpeed: 0.95, turnRate: 0.95 },
+    range: [5, 14],
+    rush: true,
+    paint: { hull: '#b8552c', dark: '#7c3417', light: '#d4784a', flag: ['#1d1d1d', '#ff9f1c', '#ffffff'] },
+  },
+  artillery: {
+    name: 'Artillery',
+    blurb: 'Hangs back. Railgun and homing missiles',
+    from: 8,
+    huntFrom: 3,
+    weight: 1,
+    loadout: { main: 'railgun', secondary: 'homing', support: null },
+    hp: 0.85,
+    drive: { maxSpeed: 0.9 },
+    range: [42, 62],
+    paint: { hull: '#c9b48a', dark: '#8f7c58', light: '#e0d2b0', flag: ['#4a3a22', '#c9b48a', '#ffffff'] },
+  },
+  carrier: {
+    name: 'Drone Carrier',
+    blurb: 'Rocket salvos and an attack drone',
+    from: 11,
+    huntFrom: 4,
+    weight: 1,
+    loadout: { main: 'cannon', secondary: 'rocketPod', support: 'attackDrone' },
+    hp: 1,
+    drive: {},
+    range: [26, 42],
+    paint: { hull: '#3a5578', dark: '#24364f', light: '#5a7aa0', flag: ['#24364f', '#ff4a3a', '#ffffff'] },
+  },
+  shield: {
+    name: 'Shield Tank',
+    blurb: 'Raises a shield bubble under fire',
+    from: 14,
+    huntFrom: 6,
+    weight: 1,
+    loadout: { main: 'autocannon', secondary: 'napalm', support: 'shield' },
+    hp: 1.15,
+    drive: { maxSpeed: 0.9 },
+    range: [16, 30],
+    paint: { hull: '#2f8a8a', dark: '#1d5c5c', light: '#4fb0ae', flag: ['#1d5c5c', '#43e6ff', '#ffffff'] },
+  },
+}
+
+// --- The boss (Phase 2 milestone 6) ----------------------------------------------------
+// Every `every`th duel level is a boss duel: the Warlord alone, in Mk V kits + boss armour.
+// It has `hp` x the armour of that level's whole team added up and `damage` x one of its bots',
+// tuned with tools/economy-sim.mjs to be about as hard as the levels round it. Phases by armour left (`phases`,
+// fractions): each new phase raises its shield bubble (soaks `shieldShare` x max armour) with
+// a banner; the last one enrages it (`rage`: reload / speed multipliers, red glow). Winning
+// the duel pays `reward` x the level's duel reward.
+export const BOSS = {
+  every: 5,
+  name: 'Warlord',
+  hp: 0.7,
+  damage: 1.2,
+  loadout: { main: 'cannon', secondary: 'rocketPod', support: 'shield' },
+  drive: { maxSpeed: 0.85, turnRate: 0.85, turretTraverse: 0.8 },
+  range: [18, 34],
+  phases: [0.66, 0.33],
+  shieldShare: 0.15,
+  rage: { reload: 0.65, interval: 0.75, maxSpeed: 1.2 },
+  reward: 2,
+  paint: { hull: '#2c2c33', dark: '#17171c', light: '#4a4a55', flag: ['#17171c', '#e2b33c', '#ff3a2a'] },
+}
+
+// --- Bot Hunt (Phase 2 milestone 7: scrapyard.js, hunt.js, loadout.js huntWave) --------
+// Stages of 3 waves in the Scrapyard (its own area, 1000 m west of the arena). Bots drive
+// in through the gates, at most `maxAlive` at a time (the rest wait their turn). Between
+// waves a repair crate drops (`crateHeal` x max armour); one revive per stage. Every
+// `bossEvery`th stage's last wave is the Warlord (+ `bossEscorts`), who calls in
+// `bossSummon` Scouts when his first shield goes up. Stages unlock in order; any unlocked
+// one can be replayed. A stage's bots: a base bot x `start` x `growth`^(stage-1) armour and
+// damage, shaped per type like duels (same Power as a soldier); types appear from their
+// BOT_TYPES `huntFrom` stage. Pay: `reward.stage` x `reward.growth`^(stage-1) for a clear,
+// `reward.kill` x that x the type's `bounty` per kill, `reward.wave` x it per wave, a lost
+// stage pays its kills + waves only; the boss drops `reward.boss` x it. Stars: cleared /
+// no revive / under par (`par` s per bot). The first clear of a stage = +1 Win.
+export const HUNT = {
+  origin: { x: -1000, z: 0 },
+  half: 52, // half the yard's side, m
+  wallBlock: 9, // m: the perimeter colliders' height (a jump can't clear them)
+  waves: [2, 3, 4], // bots per wave; waves 2 and 3 get +1 every `growWaves` stages (max 6)
+  growWaves: 6,
+  maxAlive: 3, // bot tanks in play at once (the pool: game.js botTanks)
+  spawnGap: 2.2, // s between two bots coming through the gates
+  breakTime: 7, // s between waves
+  start: 0.45,
+  growth: 1.07,
+  bossEvery: 5,
+  bossHp: 2.0, // x a soldier of that stage
+  bossDamage: 1.2,
+  bossEscorts: 1,
+  bossSummon: 2,
+  crateHeal: 0.3,
+  revive: { hp: 0.6, delay: 2.4 },
+  par: 14, // s per bot in the stage
+  reward: { stage: 70, growth: 1.075, kill: 0.07, wave: 0.08, boss: 0.4 },
+  bounty: { soldier: 1, scout: 0.8, brawler: 1.2, artillery: 1.1, carrier: 1.3, shield: 1.4, boss: 3 },
+  firstClearWins: 1,
+  // Launch Pad: a stage's enemy Power = one of its soldiers' x (base + perStage x S, at most max):
+  // fitted to the sim's 50% clear points (tools/economy-sim.mjs --huntTable).
+  powerK: { base: 1.25, perStage: 0.19, max: 3 },
+  // Local layout (m, round the origin; +Z = south, where the player starts).
+  playerSpawn: { x: 0, z: 40, facing: Math.PI },
+  gates: [
+    { x: 0, z: -52, dir: 0 }, // north (dir: the way in, radians as tank facing)
+    { x: -52, z: -12, dir: Math.PI / 2 },
+    { x: 52, z: -12, dir: -Math.PI / 2 },
+  ],
+  crate: { x: 0, z: 8 },
 }
 
 // --- Bot scaling per duel level (loadout.js botStats / botTiers / game.js) -------------
@@ -522,9 +1059,7 @@ export const TIER_LOOK = {
     { shell: [0.7, 2.6, 3.4], glow: [0.25, 1.2, 1.9], flash: [1.6, 3.2, 4.2] }, // cyan
     { shell: [2.4, 0.8, 3.6], glow: [1.3, 0.35, 2], flash: [3.2, 1.4, 4.4] }, // purple
   ],
-  cannonGlow: ['#ffffff', '#ffd23f', '#ff8a1f', '#43e6ff', '#c45bff'], // barrel rings / heat
-  blueNapalmTier: 4, // from this Mk tier on, napalm burns blue
-  armourGlow: '#43e6ff',
+  armourGlow: '#43e6ff', // (weapon glows: WEAPONS[id].glow, blue fire: WEAPONS[id].blueFrom)
   engineGlow: ['#ff8a1f', '#ff8a1f', '#ff8a1f', '#ff8a1f', '#4aa8ff'],
 }
 
@@ -624,6 +1159,8 @@ export const ECONOMY = {
 // baseCost * costGrowth^(n-1); entering a new tier also needs tierWins[tier] Wins.
 // stats: path in tank.stats -> multiplier per level above 1 (value * k^(level-1)).
 // perTier: path -> amount added per Mk tier above Mk I (whole numbers, e.g. pools).
+// Slot lines (slot: 'main' | 'secondary') use weaponStats / weaponPerTier instead: field
+// names applied to every weapon of that slot that has the field.
 export const UPGRADES = {
   maxLevel: 25,
   levelsPerTier: 5, // Mk I = 1-5, Mk II = 6-10 ... Mk V = 21-25
@@ -649,18 +1186,30 @@ export const UPGRADES = {
       baseCost: 200,
       stats: { turnRate: 1.012, turnAccel: 1.012, lateralGrip: 1.005, dashCooldown: 0.985, jumpCooldown: 0.985 },
     },
-    cannon: {
-      name: 'Cannon',
+    // Slot lines: they scale every weapon of their `slot` (whichever is equipped benefits),
+    // each field only where the weapon has it. Saves from before Phase 2 called these
+    // 'cannon' / 'napalm' (profile.js migrates).
+    main: {
+      name: 'Main Gun',
       stall: 'armory',
       baseCost: 310,
-      stats: { 'weapons.cannon.damage': 1.04, 'weapons.cannon.splashDamage': 1.04, 'weapons.cannon.reload': 0.985, 'weapons.cannon.speed': 1.01 },
+      slot: 'main',
+      weaponStats: { damage: 1.04, splashDamage: 1.04, reload: 0.985, speed: 1.01 },
     },
-    napalm: {
-      name: 'Napalm',
+    secondary: {
+      name: 'Secondary',
       stall: 'rocketBay',
       baseCost: 240,
-      stats: { 'weapons.napalm.dps': 1.04, 'weapons.napalm.damage': 1.04, 'weapons.napalm.reload': 0.98, 'weapons.napalm.burnTime': 1.01 },
-      perTier: { 'weapons.napalm.puddles': 1 },
+      slot: 'secondary',
+      weaponStats: { dps: 1.04, damage: 1.04, splashDamage: 1.04, reload: 0.98, burnTime: 1.01 },
+      weaponPerTier: { puddles: 1 },
+    },
+    support: {
+      name: 'Support',
+      stall: 'drones',
+      baseCost: 230,
+      slot: 'support',
+      weaponStats: { damage: 1.04, heal: 1.02, absorb: 1.045, cooldown: 0.985, duration: 1.01 },
     },
   },
 }

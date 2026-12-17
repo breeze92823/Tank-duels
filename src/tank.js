@@ -21,7 +21,7 @@
 // pose (the commander stands in the hatch, leans with the hull's acceleration,
 // ducks when hit and looks at where the gun is aiming).
 import { Color, Quaternion, Vector3 } from 'three'
-import { TANK } from './config.js'
+import { DEFAULT_LOADOUT, TANK } from './config.js'
 import { WEAPON_KEYS, baseStats } from './loadout.js'
 import { HITBOX_GROUPS, RAPIER, TANK_GROUPS, bindMesh, groundHeight, raycast, unbindMesh, world } from './physics.js'
 import { DamageModel } from './damage.js'
@@ -63,7 +63,7 @@ const X_AXIS = new Vector3(1, 0, 0)
 // Launch angle that lands a shell (speed v, gravity g) at horizontal distance d,
 // height dy (the flatter of the two solutions).
 export function ballisticAngle(d, dy, v, g) {
-  if (d < 0.5) return Math.atan2(dy, Math.max(d, 0.01))
+  if (d < 0.5 || g <= 0) return Math.atan2(dy, Math.max(d, 0.01)) // no drop (beams): aim straight
   const v2 = v * v
   const disc = v2 * v2 - g * (g * d * d + 2 * dy * v2)
   if (disc < 0) return Math.PI / 4
@@ -88,13 +88,15 @@ export function lobVelocity(from, to, spec, out) {
 
 export class Tank {
   // stats: this tank's own numbers (loadout.js); hp is a shortcut for base stats with that much armour.
-  constructor(scene, { colors, flag, isPlayer = false, name = 'Tank', hp = TANK.hp, stats = null }) {
+  // loadout: { main, secondary } weapon ids (config SLOTS / WEAPONS); missing = DEFAULT_LOADOUT.
+  constructor(scene, { colors, flag, isPlayer = false, name = 'Tank', hp = TANK.hp, stats = null, loadout = null }) {
     this.scene = scene
     this.name = name
     this.isPlayer = isPlayer
     this.stats = stats ?? baseStats({ hp })
+    this.loadout = { ...DEFAULT_LOADOUT, ...loadout }
     this.model = buildTankModel(colors, flag)
-    this.tiers = applyTiers(this.model, {}) // Mk tier per upgrade line (setLook)
+    this.tiers = applyTiers(this.model, {}, this.loadout) // Mk tier per upgrade line (setLook)
     this.exhaustIdx = 0
     scene.add(this.model.root)
     this.dmg = new DamageModel(this, scene) // where it has been hit: components, parts, marks (damage.js)
@@ -199,13 +201,27 @@ export class Tank {
     this.whip = { x: 0, z: 0, vx: 0, vz: 0 }
     this.accel = new Vector3()
     this.prevVel = new Vector3()
-    this.weapon = 'cannon'
+    this.weapon = this.loadout.main // the selected weapon id (a loadout entry)
     this.ammo = {}
     this.reloadT = {}
     for (const key of WEAPON_KEYS) {
       this.ammo[key] = this.stats.weapons[key].magazine
       this.reloadT[key] = 0
     }
+    this.shotT = 0 // s until the next round of a magazine may fire (spec.interval)
+    this.chargeT = 0 // s the trigger has been held on a charging weapon (spec.charge)
+    this.twinSide = 1 // which barrel of a twin gun fires next
+    this.lockCandidate = null // lock-on weapons: the enemy being locked while the trigger is held
+    this.lockTarget = null // ...and the one its missiles fly at
+    // Support item (support.js): cooldown, time its active part has left, the shield's
+    // remaining soak, a hit flash on the bubble, the button press, the drone's fire timer/orbit.
+    this.supportCd = 0
+    this.supportT = 0
+    this.shieldHp = 0
+    this.shieldFlash = 0
+    this.supportReq = false
+    this.droneFireT = 0.5
+    this.droneAngle = Math.random() * Math.PI * 2
     this.lastAttacker = null
     this.dustAcc = 0
     this.exhaustAcc = 0
@@ -244,7 +260,14 @@ export class Tank {
   // paint scheme (config PAINTS entry). Either may be left out.
   setLook({ tiers, paint } = {}) {
     if (paint) setPaint(this.model, paint)
-    if (tiers) this.tiers = applyTiers(this.model, tiers)
+    if (tiers) this.tiers = applyTiers(this.model, tiers, this.loadout)
+  }
+
+  // Equip { main, secondary } weapon ids: the selection follows, and the slot kits change.
+  setLoadout(loadout) {
+    this.loadout = { ...DEFAULT_LOADOUT, ...loadout }
+    if (!Object.values(this.loadout).includes(this.weapon)) this.weapon = this.loadout.main
+    this.tiers = applyTiers(this.model, this.tiers, this.loadout)
   }
 
   // Parked tanks (bots not needed this round) leave the simulation entirely.
@@ -584,14 +607,42 @@ export class Tank {
         }
       }
     }
-    if (this.alive && c.fire && this.ammo[this.weapon] > 0) {
+    // Fire: a magazine's rounds go `interval` apart; a charging weapon (railgun) needs the
+    // trigger held for `charge` s first (letting go early starts over).
+    if (this.shotT > 0) this.shotT -= dt
+    const wSpec = S.weapons[this.weapon]
+    let trigger = this.alive && c.fire && this.ammo[this.weapon] > 0 && this.shotT <= 0
+    // chargeFirst: only a full magazine's first round charges (a missile pair locks once).
+    const needsCharge = wSpec.charge && (!wSpec.chargeFirst || this.ammo[this.weapon] === wSpec.magazine)
+    if (needsCharge) {
+      if (trigger) {
+        if (this.chargeT === 0) this.events.onChargeStart?.(this, this.weapon)
+        this.chargeT += dt
+        if (wSpec.lockOn) this.lockCandidate = this.findLock(wSpec)
+        trigger = this.chargeT >= wSpec.charge
+        if (trigger && wSpec.lockOn) this.lockTarget = this.lockCandidate
+      } else if (this.chargeT > 0) {
+        this.chargeT = 0
+        this.lockCandidate = null
+        this.events.onChargeStop?.(this)
+      }
+    } else if (!wSpec.lockOn) this.lockCandidate = null
+    if (trigger) {
       const key = this.weapon
       const spec = S.weapons[key]
       this.ammo[key]--
       this.reloadT[key] = 0
+      this.shotT = spec.interval ?? 0
+      this.chargeT = 0
       const pos = new Vector3()
       const dir = new Vector3()
       this.muzzle(pos, dir)
+      // Twin guns fire from each barrel in turn.
+      if (spec.twin) {
+        this.twinSide = -this.twinSide
+        _v.set(dir.z, 0, -dir.x).normalize()
+        pos.addScaledVector(_v, 0.17 * this.twinSide)
+      }
       // A bent barrel throws its rounds off line.
       const spread = this.dmg.spread
       if (spread > 0) {
@@ -603,12 +654,14 @@ export class Tank {
       // Recoil: the breech's shove back along the barrel, at the gun trunnions. High above
       // the centre of mass, so the hull rocks back on its springs (and sideways when the
       // turret is traversed), then settles: a few degrees, never a flip.
-      _imp.copy(dir).multiplyScalar(-spec.recoil)
-      _pt.copy(pos).addScaledVector(dir, -MUZZLE_LEN)
-      b.applyImpulseAtPoint(_imp, _pt, true)
+      if (spec.recoil > 0) {
+        _imp.copy(dir).multiplyScalar(-spec.recoil)
+        _pt.copy(pos).addScaledVector(dir, -MUZZLE_LEN)
+        b.applyImpulseAtPoint(_imp, _pt, true)
+      }
       this.recoil = 1
-      this.flashT = key === 'cannon' ? 0.07 : 0.04
-      const vel = spec.lob ? lobVelocity(pos, this.lobTarget, spec, new Vector3()) : null
+      this.flashT = spec.flash ?? 0.05
+      const vel = spec.kind === 'lob' ? lobVelocity(pos, this.lobTarget, spec, new Vector3()) : null
       if (vel && spread > 0) {
         const l = vel.length()
         vel.x += (Math.random() - 0.5) * 2 * spread * l
@@ -631,6 +684,32 @@ export class Tank {
     _v.add(GUN_OFFSET).applyAxisAngle(Y_AXIS, this.turretYaw).add(TURRET_OFFSET)
     this.barrelBox.setTranslationWrtParent({ x: _v.x, y: _v.y, z: _v.z })
     this.barrelBox.setRotationWrtParent({ x: _qa.x, y: _qa.y, z: _qa.z, w: _qa.w })
+  }
+
+  // Lock-on: the live enemy nearest the aim line, inside lockCone (rad) and lockRange (m).
+  findLock(spec) {
+    const t = this.body.translation()
+    const ax = this.aim.x - t.x
+    const ay = this.aim.y - t.y
+    const az = this.aim.z - t.z
+    const al = Math.hypot(ax, ay, az) || 1
+    let best = null
+    let bestAng = spec.lockCone
+    for (const o of tanks) {
+      if (o === this || !o.active || !o.alive) continue
+      const p = o.body.translation()
+      const dx = p.x - t.x
+      const dy = p.y - t.y
+      const dz = p.z - t.z
+      const d = Math.hypot(dx, dy, dz)
+      if (d > spec.lockRange || d < 3) continue
+      const ang = Math.acos(Math.max(-1, Math.min(1, (dx * ax + dy * ay + dz * az) / (d * al))))
+      if (ang < bestAng) {
+        bestAng = ang
+        best = o
+      }
+    }
+    return best
   }
 
   // Throttle/steer from the wish direction: drive toward it, or back toward it
@@ -667,7 +746,7 @@ export class Tank {
     const dy = this.aim.y - _v.y
     const dz = this.aim.z - _v.z
     const d = Math.hypot(dx, dz)
-    if (spec.lob) {
+    if (spec.kind === 'lob') {
       // Lobbed round: the landing spot is the aim, clamped to range, dropped onto the ground.
       const k = clamp(d, spec.minRange, spec.maxRange) / (d || 1)
       const lx = _v.x + dx * k
@@ -689,7 +768,7 @@ export class Tank {
     const yawErr = wrap(wantYaw - this.turretYaw)
     const trav = this.stats.turretTraverse * this.dmg.traverseFactor // a hit turret ring grinds round slower
     this.turretYaw = wrap(this.turretYaw + clamp(yawErr, -trav * dt, trav * dt))
-    this.gunElev += clamp(wantElev - this.gunElev, -this.stats.elevRate * dt * (spec.lob ? 1.6 : 1), this.stats.elevRate * dt * (spec.lob ? 1.6 : 1))
+    this.gunElev += clamp(wantElev - this.gunElev, -this.stats.elevRate * dt * (spec.kind === 'lob' ? 1.6 : 1), this.stats.elevRate * dt * (spec.kind === 'lob' ? 1.6 : 1))
     this.aimError = Math.abs(yawErr) + Math.abs(wantElev - this.gunElev)
   }
 
@@ -698,6 +777,15 @@ export class Tank {
   // quiet: damage over time from a fire on the hull (no flash, no flinch).
   damage(amount, attacker, point, normal, quiet = false) {
     if (!this.alive) return
+    // A Shield Bubble (support.js) soaks damage first; what gets through hits the armour.
+    if (this.shieldHp > 0 && amount > 0) {
+      const soak = Math.min(this.shieldHp, amount)
+      this.shieldHp -= soak
+      amount -= soak
+      this.shieldFlash = 1
+      this.events.onShieldHit?.(this, soak, this.shieldHp <= 0)
+      if (amount <= 0) return
+    }
     this.hp = Math.max(0, this.hp - amount)
     if (!quiet) {
       this.hitFlash = 1
@@ -779,11 +867,12 @@ export class Tank {
       M.turret.rotation.y = this.turretYaw
       M.gun.rotation.x = -this.gunElev
     }
-    // Weapon swap: the cannon barrel and the napalm launcher trade places with a quick pop.
-    const lob = !!this.stats.weapons[this.weapon].lob
+    // Weapon swap: the barrel and the launcher trade places with a quick pop (the selected
+    // weapon's mount decides which is up).
+    const onLauncher = this.stats.weapons[this.weapon].mount === 'launcher'
     const ks = 1 - Math.exp(-dt * 14)
-    this.swapCannon = (this.swapCannon ?? 1) + ((lob ? 0 : 1) - (this.swapCannon ?? 1)) * ks
-    this.swapLauncher = (this.swapLauncher ?? 0) + ((lob ? 1 : 0) - (this.swapLauncher ?? 0)) * ks
+    this.swapCannon = (this.swapCannon ?? 1) + ((onLauncher ? 0 : 1) - (this.swapCannon ?? 1)) * ks
+    this.swapLauncher = (this.swapLauncher ?? 0) + ((onLauncher ? 1 : 0) - (this.swapLauncher ?? 0)) * ks
     const pop = (k) => (k < 0.02 ? 0.001 : k * (1 + Math.sin(k * Math.PI) * 0.18))
     M.barrel.scale.setScalar(pop(this.swapCannon))
     M.barrel.visible = this.swapCannon > 0.02
@@ -796,7 +885,7 @@ export class Tank {
     const kick = (rk > 0.85 ? (1 - rk) / 0.15 : rk / 0.85) * (rk > 0 ? 1 : 0)
     M.barrel.position.z = -0.6 * kick
     M.launcher.position.z = -0.3 * kick
-    const muzzleNode = lob ? M.launcherMuzzle : M.muzzle
+    const muzzleNode = onLauncher ? M.launcherMuzzle : M.muzzle
     if (M.flash.parent !== muzzleNode) muzzleNode.add(M.flash)
     if (this.flashT > 0) {
       this.flashT -= dt
@@ -860,8 +949,10 @@ export class Tank {
     const G = M.glowMats
     if (G) {
       const live = this.alive ? 1 : 0.12
-      if (G.cannon) G.cannon.emissiveIntensity = (0.9 + this.recoil * 2.6) * live
-      if (G.napalm) G.napalm.emissiveIntensity = (1 + this.recoil * 1.5) * live
+      // A charging railgun's coils build up to a glare.
+      const charge = this.weapon === this.loadout.main && this.chargeT > 0 ? Math.min(1, this.chargeT / (this.stats.weapons[this.weapon].charge || 1)) : 0
+      if (G.main) G.main.emissiveIntensity = (0.9 + this.recoil * 2.6 + charge * charge * 6) * live
+      if (G.secondary) G.secondary.emissiveIntensity = (1 + this.recoil * 1.5) * live
       if (G.armour) G.armour.emissiveIntensity = (1.1 + f * 4) * live
       if (G.tracks) G.tracks.emissiveIntensity = 1.1 * live
       if (G.engine) G.engine.emissiveIntensity = (this.boostT > 0 ? 2.6 : 1.1) * live

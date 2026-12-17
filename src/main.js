@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Color, Clock, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, COARSE_POINTER, PAINTS, UPGRADES, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, COARSE_POINTER, PAINTS, SLOTS, UPGRADES, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, inputState, onKey, requestLock } from './input.js'
 import { installTouch, isTouchUi } from './touch.js'
@@ -12,6 +12,8 @@ import { buildHub } from './hub.js'
 import { createHubUi } from './hubUi.js'
 import { createFlow } from './flow.js'
 import { createShop } from './shop.js'
+import { buildScrapyard } from './scrapyard.js'
+import { createSupport } from './support.js'
 import { buildRange } from './range.js'
 import { powerRating, statsFor, tierOf, tiersFor } from './loadout.js'
 import { createPostFx } from './postfx.js'
@@ -122,6 +124,8 @@ fx.setShake(addShake)
 const weaponHooks = {}
 const weapons = createWeapons(scene, fx, weaponHooks)
 const lobAim = createLobAim(scene)
+// Support items: drones, repairs, shield bubbles (support.js).
+const support = createSupport(scene, { fx, weapons })
 // The Test Range (shown by flow.js). A knocked-down target counts on its meter.
 const range = buildRange(scene, {
   weapons,
@@ -143,8 +147,8 @@ function project(v) {
 const hud = createHud({
   onSlot: (n) => {
     audio.click()
-    if (n === 1) inputState.weapon = 'cannon'
-    else if (n === 2) inputState.weapon = 'napalm'
+    if (n === 'R') inputState.support = true
+    else if (n <= SLOTS.length) inputState.slot = SLOTS[n - 1]
     else inputState.boost = true
   },
   onJump: () => (inputState.jump = true),
@@ -155,11 +159,13 @@ const hud = createHud({
   onContinue: (action, viaPointer) => {
     if (viaPointer && !isTouchUi()) requestLock()
     if (action === 'hub') flow.enterHub()
-    else game.nextDuel()
+    else game.next()
   },
 })
 const profile = createProfile()
-const game = createGame({ scene, fx, weapons, hud, project, profile })
+// Bot Hunt's Scrapyard (its own area, like the Hub and the Test Range).
+const yard = buildScrapyard(scene)
+const game = createGame({ scene, fx, weapons, hud, project, profile, yard })
 Object.assign(weaponHooks, game.hooks)
 const player = game.player
 const hubUi = createHubUi({ onInteract: (viaPointer) => flow.interact(viaPointer) })
@@ -169,14 +175,15 @@ const _tp = new Vector3()
 const _td = new Vector3()
 // A new cannon tier fires one tracer up into the sky so you see its new colour.
 function testShot() {
-  if (!shop.isOpen || !player.alive) return
-  player.weapon = 'cannon'
+  const key = player.loadout.main
+  if (!shop.isOpen || !player.alive || player.weaponSpec(key).kind !== 'shell') return
+  player.weapon = key
   player.muzzle(_tp, _td) // along the barrel, which updateAim swung out over the plaza
   _td.y += 0.15
   _td.normalize()
-  weapons.fire(player, 'cannon', _tp, _td)
+  weapons.fire(player, key, _tp, _td)
   player.recoil = 1
-  player.flashT = 0.07
+  player.flashT = player.weaponSpec(key).flash ?? 0.07
   addShake(0.2)
 }
 const _burst = new Color()
@@ -188,7 +195,21 @@ function celebrate({ kind, id, result }) {
   const p = player.renderPosition
   _burst.set(shop.stall?.color ?? '#ffd23f')
   const hot = [_burst.r * 3, _burst.g * 3, _burst.b * 3] // HDR sparks in the stall's colour
+  if (kind === 'weapon' && result.equip) {
+    // Equipping an owned weapon: a click and a small burst as the gun swaps.
+    audio.click()
+    fx.upgradeBurst(p.x, p.y + 0.6, p.z, hot, false)
+    return
+  }
   audio.purchase()
+  if (kind === 'weapon') {
+    // A new weapon unlocked (and equipped): the big show.
+    fx.upgradeBurst(p.x, p.y + 0.6, p.z, hot, true)
+    addShake(0.45)
+    setTimeout(() => audio.tierUp(), 160)
+    hud.message(`${WEAPONS[id].name.toUpperCase()}`, 'Unlocked and equipped!', 2.4, shop.stall?.color ?? '#ffd23f')
+    return
+  }
   if (kind === 'paint') {
     _burst.set(PAINTS[id].light)
     fx.upgradeBurst(p.x, p.y + 0.5, p.z, [_burst.r * 3, _burst.g * 3, _burst.b * 3], false)
@@ -200,8 +221,11 @@ function celebrate({ kind, id, result }) {
   if (result.tierUp) {
     setTimeout(() => audio.tierUp(), 160)
     const mk = UPGRADES.tierNames[tierOf(result.level)].toUpperCase()
-    hud.message(`${UPGRADES.lines[id].name.toUpperCase()} ${mk}`, 'New look unlocked!', 2.4, shop.stall?.color ?? '#ffd23f')
-    if (id === 'cannon') setTimeout(testShot, 650)
+    // A slot line is named after the weapon it upgrades ("CANNON MK III").
+    const slot = UPGRADES.lines[id].slot
+    const name = slot ? WEAPONS[player.loadout[slot]].name : UPGRADES.lines[id].name
+    hud.message(`${name.toUpperCase()} ${mk}`, 'New look unlocked!', 2.4, shop.stall?.color ?? '#ffd23f')
+    if (slot === 'main') setTimeout(testShot, 650)
   }
 }
 const shop = createShop({
@@ -215,6 +239,15 @@ const shop = createShop({
     hud.messageAt(null)
     audio.panel(false)
   },
+  // Arsenal Try: drive that weapon in the Test Range.
+  onTryWeapon: (id) => {
+    shop.close()
+    flow.enterRange()?.then(() => {
+      if (flow.area !== 'range') return
+      if (profile.data.loadout[WEAPONS[id].slot] !== id) tryingWeapon[WEAPONS[id].slot] = id
+      applyTry()
+    })
+  },
 })
 function frameShop() {
   if (shop.isOpen) setShowcase({ facing: shop.stall.yaw, ...shop.framing() })
@@ -224,6 +257,7 @@ window.addEventListener('resize', frameShop)
 // --- Test Range "Try": drive a tier you don't own (Yours -> next Mk -> Mk V), for free ---
 // Nothing is bought; leaving the range puts your own tank back.
 const trying = {} // line -> 'next' | 'max'
+const tryingWeapon = {} // slot -> a weapon id to drive instead of the equipped one
 function triedLevels() {
   const levels = { ...profile.data.levels }
   const per = UPGRADES.levelsPerTier
@@ -234,22 +268,52 @@ function triedLevels() {
 }
 function tryRows() {
   const names = UPGRADES.tierNames
-  return Object.keys(UPGRADES.lines).map((line) => {
-    const own = tierOf(profile.level(line))
-    const mode = trying[line]
-    const label = !mode ? `Yours · ${names[own]}` : `Try · ${names[mode === 'max' ? names.length - 1 : own + 1]}`
-    return { line, name: UPGRADES.lines[line].name, label, trying: !!mode }
+  // One row per weapon slot (which gun / launcher), then one per upgrade line (which Mk).
+  const NAMES = { main: 'Main gun', secondary: 'Secondary', support: 'Support' }
+  const weaponRows = [...SLOTS, 'support'].map((slot) => {
+    const trying = slot in tryingWeapon
+    const id = trying ? tryingWeapon[slot] : profile.data.loadout[slot]
+    return { line: `weapon:${slot}`, name: NAMES[slot], label: `${trying ? 'Try' : 'Yours'} · ${WEAPONS[id]?.name ?? 'None'}`, trying }
   })
+  return [
+    ...weaponRows,
+    ...Object.keys(UPGRADES.lines).map((line) => {
+      const own = tierOf(profile.level(line))
+      const mode = trying[line]
+      const label = !mode ? `Yours · ${names[own]}` : `Try · ${names[mode === 'max' ? names.length - 1 : own + 1]}`
+      return { line, name: UPGRADES.lines[line].name, label, trying: !!mode }
+    }),
+  ]
 }
 function applyTry() {
   const levels = triedLevels()
+  const tried = { ...profile.data.loadout, ...tryingWeapon }
+  if (tried.support === '') tried.support = null
+  player.setLoadout(tried)
   player.setStats(statsFor(levels))
   player.setLook({ tiers: tiersFor(levels) })
-  player.power = powerRating(player.stats)
+  player.power = powerRating(player.stats, player.loadout)
   player.hp = player.maxHp
   hubUi.setTries(tryRows())
 }
+// Weapon rows: step through every weapon of the slot (owned or not), back to yours.
+// Support also steps through '' (none).
+function cycleTryWeapon(slot) {
+  const ids = Object.keys(WEAPONS).filter((k) => WEAPONS[k].slot === slot)
+  if (slot === 'support') ids.unshift('')
+  const own = profile.data.loadout[slot] ?? ''
+  const cur = slot in tryingWeapon ? tryingWeapon[slot] : own
+  const next = ids[(ids.indexOf(cur) + 1) % ids.length]
+  if (next === own) delete tryingWeapon[slot]
+  else tryingWeapon[slot] = next
+}
 function cycleTry(line) {
+  if (line.startsWith('weapon:')) {
+    cycleTryWeapon(line.slice(7))
+    applyTry()
+    audio.click()
+    return
+  }
   const own = tierOf(profile.level(line))
   const top = UPGRADES.tierNames.length - 1
   const mode = trying[line]
@@ -269,6 +333,7 @@ const flow = createFlow({
   hub,
   arena,
   range,
+  yard,
   hud,
   ui: hubUi,
   clouds,
@@ -279,6 +344,7 @@ const flow = createFlow({
   },
   onRangeExit: () => {
     for (const k of Object.keys(trying)) delete trying[k]
+    for (const k of Object.keys(tryingWeapon)) delete tryingWeapon[k]
     applyTry()
     hubUi.showRange(null)
   },
@@ -386,6 +452,11 @@ function playerControls() {
   c.mag = results ? 0 : Math.min(1, Math.hypot(mv.x, mv.z))
   const canFire = game.state.phase !== 'intro' && !results && !inHub
   // E in a hub zone uses it (and doesn't also boost); elsewhere E is Speed as usual.
+  // Support (R / its slot): asks support.js to fire the item's active part (not in the Hub).
+  if (inputState.support) {
+    inputState.support = false
+    if (!inHub && !results && player.loadout.support) player.supportReq = true
+  }
   if (inputState.interact) {
     inputState.interact = false
     if (inHub && (shop.isOpen || !results) && flow.interact(false)) inputState.boost = false // E also closes an open shop
@@ -396,9 +467,9 @@ function playerControls() {
   if (inputState.dash && !results) c.dash = true
   if (inputState.boost && !results) c.boost = true
   inputState.jump = inputState.dash = inputState.boost = false
-  if (inputState.weapon) {
-    player.weapon = inputState.weapon
-    inputState.weapon = null
+  if (inputState.slot) {
+    player.weapon = player.loadout[inputState.slot] ?? player.weapon
+    inputState.slot = null
   }
 }
 
@@ -406,7 +477,15 @@ onTick((dt) => {
   playerControls()
   for (const t of tanks) if (t.active) t.step(dt)
   weapons.tick(dt)
+  support.tick(dt, flow.area !== 'hub') // drones fly in the Hub too, but only act in battle
 })
+
+// Homing missiles: the enemy being locked (trigger held) or under the player's live missiles.
+function lockState(t) {
+  if (player.chargeT > 0 && player.lockCandidate === t && player.weaponSpec(player.weapon).lockOn) return 'locking'
+  for (const q of weapons.projectiles) if (q.live && q.owner === player && q.target === t) return 'locked'
+  return null
+}
 
 // Where the crosshair points: a ray from the camera through the screen centre.
 function updateAim() {
@@ -483,9 +562,10 @@ renderer.setAnimationLoop(() => {
   fx.setCamera(camera.position)
   fx.update(dt, camera, renderer.domElement.height)
   weapons.update(dt, camera.position)
-  lobAim.update(rawDt, player, player.alive && player.weapon === 'napalm' && flow.area !== 'hub' && game.state.phase !== 'won' && game.state.phase !== 'lost')
+  lobAim.update(rawDt, player, player.alive && player.weaponSpec(player.weapon).kind === 'lob' && flow.area !== 'hub' && game.state.phase !== 'won' && game.state.phase !== 'lost')
   clouds.update(dt)
   hub.update(dt, elapsed)
+  support.update(dt)
   range.update(dt)
   if (flow.area === 'range') hubUi.rangeStats(game.rangeStats())
   flow.update()
@@ -502,7 +582,7 @@ renderer.setAnimationLoop(() => {
   tutorial.update(rawDt)
 
   // HUD.
-  const impact = isTouchUi() || player.weapon === 'napalm' || flow.area === 'hub' ? null : gunImpact()
+  const impact = isTouchUi() || player.weaponSpec(player.weapon).kind === 'lob' || flow.area === 'hub' ? null : gunImpact()
   hud.update(rawDt, player, {
     weapons: player.stats.weapons,
     boostCooldown: player.stats.boost.cooldown,
@@ -512,7 +592,7 @@ renderer.setAnimationLoop(() => {
   hud.labels(
     [...game.botTanks, game.dummy]
       .filter((t) => t.active)
-      .map((t) => ({ id: t.name, name: t.name, power: t.power, hp: t.hp, max: t.maxHp, screen: t.alive ? project(_aim.copy(t.renderPosition).setY(t.renderPosition.y + 3.4)) : null })),
+      .map((t) => ({ id: t.name, name: t.title ?? t.name, boss: !!t.boss, power: t.power, hp: t.hp, max: t.maxHp, lock: lockState(t), screen: t.alive ? project(_aim.copy(t.renderPosition).setY(t.renderPosition.y + 3.4)) : null })),
   )
   if (showFps) {
     fpsAcc += rawDt

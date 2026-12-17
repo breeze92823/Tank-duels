@@ -1,7 +1,17 @@
 // DOM HUD. Built once; update() only touches the DOM when a value changed.
 import './hud.css'
+import { SLOTS } from './config.js'
 
-const ICON = {
+export const ICON = {
+  attackDrone: `<svg viewBox="0 0 100 70"><rect x="36" y="28" width="28" height="14" rx="4" fill="#5a6170" stroke="#22252c" stroke-width="3"/><path d="M36 32 L18 22 M64 32 L82 22 M36 40 L18 50 M64 40 L82 50" stroke="#22252c" stroke-width="4"/><ellipse cx="18" cy="20" rx="13" ry="4" fill="#9aa1b2"/><ellipse cx="82" cy="20" rx="13" ry="4" fill="#9aa1b2"/><ellipse cx="18" cy="52" rx="13" ry="4" fill="#9aa1b2"/><ellipse cx="82" cy="52" rx="13" ry="4" fill="#9aa1b2"/><circle cx="50" cy="44" r="5" fill="#ff4a3a"/><path d="M50 50 L58 66" stroke="#ff4a3a" stroke-width="3"/></svg>`,
+  repairDrone: `<svg viewBox="0 0 100 70"><rect x="36" y="22" width="28" height="14" rx="4" fill="#5a6170" stroke="#22252c" stroke-width="3"/><path d="M36 26 L20 18 M64 26 L80 18" stroke="#22252c" stroke-width="4"/><ellipse cx="20" cy="16" rx="12" ry="4" fill="#9aa1b2"/><ellipse cx="80" cy="16" rx="12" ry="4" fill="#9aa1b2"/><rect x="42" y="44" width="16" height="22" rx="3" fill="#5be37b" stroke="#1a5a2a" stroke-width="2.5"/><rect x="39" y="49" width="22" height="12" rx="3" fill="#5be37b" stroke="#1a5a2a" stroke-width="2.5"/></svg>`,
+  shield: `<svg viewBox="0 0 100 70"><path d="M50 4 C70 10 82 12 84 14 C84 42 70 58 50 66 C30 58 16 42 16 14 C18 12 30 10 50 4 Z" fill="#43e6ff" fill-opacity="0.35" stroke="#43e6ff" stroke-width="4"/><path d="M50 14 C62 18 70 19 72 20 C72 40 62 50 50 56 C38 50 28 40 28 20 C30 19 38 18 50 14 Z" fill="#7fe3ff" fill-opacity="0.5"/></svg>`,
+  rocketPod: `<svg viewBox="0 0 100 70"><g transform="rotate(-12 50 35)"><rect x="22" y="14" width="56" height="42" rx="6" fill="#5a6170" stroke="#2b2e36" stroke-width="3"/><g fill="#e8443a" stroke="#2b2e36" stroke-width="2"><circle cx="80" cy="24" r="5"/><circle cx="80" cy="36" r="5"/><circle cx="80" cy="48" r="5"/><circle cx="68" cy="24" r="5"/><circle cx="68" cy="36" r="5"/><circle cx="68" cy="48" r="5"/></g><path d="M8 30 L22 34 L8 38 Z" fill="#ff8a1f"/></g></svg>`,
+  homing: `<svg viewBox="0 0 100 70"><g transform="rotate(-14 50 35)"><rect x="18" y="22" width="56" height="10" rx="5" fill="#e4e0d8" stroke="#2b2e36" stroke-width="2.5"/><rect x="18" y="40" width="56" height="10" rx="5" fill="#e4e0d8" stroke="#2b2e36" stroke-width="2.5"/><path d="M74 22 L88 27 L74 32 Z M74 40 L88 45 L74 50 Z" fill="#e8443a" stroke="#2b2e36" stroke-width="2"/></g><circle cx="22" cy="12" r="9" fill="none" stroke="#ff4a3a" stroke-width="3"/><path d="M22 4 V20 M14 12 H30" stroke="#ff4a3a" stroke-width="2.5"/></svg>`,
+  mines: `<svg viewBox="0 0 100 70"><ellipse cx="50" cy="44" rx="34" ry="12" fill="#3b3f48" stroke="#22252c" stroke-width="3"/><ellipse cx="50" cy="38" rx="34" ry="12" fill="#5a6170" stroke="#22252c" stroke-width="3"/><rect x="40" y="24" width="20" height="12" rx="4" fill="#5a6170" stroke="#22252c" stroke-width="3"/><circle cx="50" cy="22" r="5" fill="#ff4a3a"/></svg>`,
+  autocannon: `<svg viewBox="0 0 100 60"><g transform="rotate(14 50 30)"><rect x="4" y="18" width="64" height="8" rx="4" fill="#7a8090" stroke="#2b2e36" stroke-width="2.5"/><rect x="4" y="32" width="64" height="8" rx="4" fill="#7a8090" stroke="#2b2e36" stroke-width="2.5"/><rect x="60" y="14" width="30" height="30" rx="5" fill="#9aa1b2" stroke="#2b2e36" stroke-width="3"/><rect x="70" y="44" width="16" height="12" rx="2" fill="#c7b06a" stroke="#2b2e36" stroke-width="2.5"/><circle cx="6" cy="22" r="3" fill="#ffd23f"/><circle cx="6" cy="36" r="3" fill="#ffd23f"/></g></svg>`,
+  railgun: `<svg viewBox="0 0 100 60"><g transform="rotate(10 50 30)"><rect x="6" y="18" width="70" height="7" rx="2" fill="#9aa1b2" stroke="#2b2e36" stroke-width="2.5"/><rect x="6" y="35" width="70" height="7" rx="2" fill="#9aa1b2" stroke="#2b2e36" stroke-width="2.5"/><rect x="8" y="28" width="66" height="4" rx="2" fill="#7fe3ff"/><ellipse cx="30" cy="30" rx="4" ry="15" fill="none" stroke="#43e6ff" stroke-width="3"/><ellipse cx="50" cy="30" rx="4" ry="15" fill="none" stroke="#43e6ff" stroke-width="3"/><rect x="70" y="14" width="22" height="32" rx="5" fill="#5a6170" stroke="#2b2e36" stroke-width="3"/></g></svg>`,
+  flak: `<svg viewBox="0 0 100 60"><g transform="rotate(12 50 30)"><path d="M10 16 L26 20 L26 40 L10 44 Z" fill="#9aa1b2" stroke="#2b2e36" stroke-width="3" stroke-linejoin="round"/><rect x="24" y="20" width="44" height="20" rx="6" fill="#7a8090" stroke="#2b2e36" stroke-width="3"/><rect x="64" y="16" width="26" height="28" rx="5" fill="#5a6170" stroke="#2b2e36" stroke-width="3"/><circle cx="74" cy="48" r="7" fill="#c7b06a" stroke="#2b2e36" stroke-width="2.5"/></g><circle cx="4" cy="14" r="3" fill="#ff8a1f"/><circle cx="2" cy="28" r="3" fill="#ff8a1f"/><circle cx="6" cy="40" r="3" fill="#ff8a1f"/></svg>`,
   coin: `<svg viewBox="0 0 40 40"><circle cx="20" cy="21" r="16" fill="#c98a12"/><circle cx="20" cy="19" r="16" fill="#ffd23f" stroke="#7a5200" stroke-width="2"/><circle cx="20" cy="19" r="11" fill="none" stroke="#e0a91c" stroke-width="2.5"/><path d="M20 11 L22.4 16.4 L28 17 L23.8 20.8 L25 26.4 L20 23.5 L15 26.4 L16.2 20.8 L12 17 L17.6 16.4 Z" fill="#fff3b0" stroke="#b07800" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
   bolt: `<svg viewBox="0 0 40 40"><path d="M23 3 L8 23 H19 L16 37 L32 15 H21 Z" fill="#7fe3ff" stroke="#0f5a78" stroke-width="2.5" stroke-linejoin="round"/></svg>`,
   cannon: `<svg viewBox="0 0 100 60"><g transform="rotate(18 50 30)"><rect x="6" y="20" width="62" height="16" rx="7" fill="#7a8090" stroke="#2b2e36" stroke-width="3"/><rect x="62" y="16" width="30" height="24" rx="6" fill="#9aa1b2" stroke="#2b2e36" stroke-width="3"/><rect x="2" y="17" width="16" height="22" rx="5" fill="#5d6372" stroke="#2b2e36" stroke-width="3"/><rect x="20" y="22" width="44" height="4" rx="2" fill="#b4bac8"/></g></svg>`,
@@ -149,7 +159,10 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
     hotbar.appendChild(wrap)
     return { el: s, reload: s.querySelector('.reload'), ammo: s.querySelector('.ammo'), label: s.querySelector('.label'), name, cache: {} }
   }
-  const slots = [mkSlot(1, 'Cannon', ICON.cannon), mkSlot(2, 'Napalm', ICON.napalm), mkSlot(3, 'Speed', ICON.speed)]
+  // One slot per weapon slot (config SLOTS: its name and icon follow the tank's loadout),
+  // then the Speed boost.
+  const slots = [...SLOTS.map((id, i) => mkSlot(i + 1, '', ICON.cannon)), mkSlot(SLOTS.length + 1, 'Speed', ICON.speed), mkSlot('R', 'Support', ICON.attackDrone)]
+  const supSlot = slots[SLOTS.length + 1] // shown only with a support item equipped
   bc.append(hints, hintsLob, hotbar)
 
   // Top.
@@ -173,7 +186,7 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
   const results = el(
     'div',
     'results hidden',
-    `<div class="card"><div class="title outlined"></div><div class="sub outlined"></div><div class="rows"></div><div class="total"><span class="outlined">Total</span><span class="amt outlined">${ICON.coin}<b>0</b></span></div><div class="extra outlined"></div><div class="btns"><button class="hubbtn tap" type="button">Hub</button><button class="go tap" type="button"></button></div></div>`,
+    `<div class="card"><div class="title outlined"></div><div class="sub outlined"></div><div class="stars"></div><div class="rows"></div><div class="total"><span class="outlined">Total</span><span class="amt outlined">${ICON.coin}<b>0</b></span></div><div class="extra outlined"></div><div class="btns"><button class="hubbtn tap" type="button">Hub</button><button class="go tap" type="button"></button></div></div>`,
   )
   const board = el(
     'div',
@@ -234,6 +247,12 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
   const labelEls = new Map()
 
   let reserved = []
+  // Bot Hunt strip (game.js setHunt): stage, wave, enemies left, the par clock, the revive.
+  const huntEl = el('div', 'huntboard hidden', `<span class="stg outlined"></span><span class="wv outlined"></span><span class="left outlined"></span><span class="clk outlined"></span><span class="rev" title="Revive">♥</span>`)
+  root.appendChild(huntEl)
+  // Boss health bar (game.js bossBar): under the scoreboard.
+  const bossEl = el('div', 'bossbar hidden', `<div class="bname outlined"></div><div class="track"><div class="fill"></div><div class="shield"></div></div>`)
+  root.appendChild(bossEl)
   function placeBoard() {
     const W = window.innerWidth
     const bw = board.offsetWidth || 420
@@ -246,7 +265,9 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
       if (overlapX && overlapY) top = Math.max(top, a.top + a.height + 6)
     }
     board.style.top = `${top}px`
-    return board.classList.contains('hidden') ? 0 : top + bh
+    huntEl.style.top = `${top}px`
+    bossEl.style.top = `${top + (huntEl.classList.contains('hidden') ? bh : huntEl.offsetHeight) + 8}px`
+    return board.classList.contains('hidden') ? 0 : top + bh + (bossEl.classList.contains('hidden') ? 0 : bossEl.offsetHeight + 8)
   }
   function placeTutor() {
     const W = window.innerWidth
@@ -357,11 +378,11 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
 
       // Weapon slots.
       const W = opts.weapons
-      for (const [i, key] of [
-        [0, 'cannon'],
-        [1, 'napalm'],
-      ]) {
+      for (let i = 0; i < SLOTS.length; i++) {
+        const key = tank.loadout[SLOTS[i]]
         const s = slots[i]
+        set(`ic${i}`, W[key].icon, (v) => (s.el.querySelector('svg').outerHTML = ICON[v] ?? ICON.cannon))
+        s.name = W[key].name
         const loaded = tank.ammo[key]
         const reloading = loaded === 0
         const p = reloading ? tank.reloadT[key] / W[key].reload : 0
@@ -376,7 +397,7 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
           s.label.classList.toggle('long', v.length > 7)
         })
       }
-      const sp = slots[2]
+      const sp = slots[SLOTS.length]
       const boosting = tank.boostT > 0
       set('bst', boosting ? 'on' : tank.boostCd > 0 ? Math.ceil(tank.boostCd) : 'ready', (v) => {
         sp.el.classList.toggle('active-boost', v === 'on')
@@ -385,8 +406,26 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
       })
       set('bstfill', boosting ? 0 : tank.boostCd > 0 ? Math.round((tank.boostCd / opts.boostCooldown) * 100) : 0, (v) => (sp.reload.style.height = `${v}%`))
 
+      // Support slot (R): its item's icon, "Active" while its active part runs, then the cooldown.
+      const sid = tank.loadout?.support
+      set('supOn', !!sid, (v) => (supSlot.el.parentElement.style.display = v ? '' : 'none'))
+      if (sid) {
+        const ss = W[sid]
+        set('supIc', ss.icon, (v) => (supSlot.el.querySelector('svg').outerHTML = ICON[v] ?? ICON.attackDrone))
+        const state = tank.supportT > 0 ? 'on' : tank.supportCd > 0 ? Math.ceil(tank.supportCd) : 'ready'
+        set('supSt', state, (v) => {
+          supSlot.el.classList.toggle('active-boost', v === 'on')
+          supSlot.el.classList.toggle('cooling', typeof v === 'number')
+          supSlot.ammo.textContent = typeof v === 'number' ? `${v}s` : ''
+          supSlot.label.textContent = v === 'on' ? 'Active' : ss.name
+          supSlot.label.classList.toggle('long', supSlot.label.textContent.length > 7)
+        })
+        set('supFill', tank.supportT > 0 ? 0 : Math.round((tank.supportCd / ss.cooldown) * 100), (v) => (supSlot.reload.style.height = `${v}%`))
+      }
+
       cross.classList.toggle('reloading', tank.ammo[tank.weapon] === 0)
-      const lob = tank.weapon === 'napalm'
+      const lob = W[tank.weapon]?.kind === 'lob'
+      set('lobName', W[tank.weapon]?.name, (v) => (hintsLob.innerHTML = `<span class="hint">${ICON.mouseL}Use ${v}</span>`))
       set('lob', lob, (v) => {
         cross.classList.toggle('lob', v)
         hints.style.display = v ? 'none' : ''
@@ -511,15 +550,19 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
       document.exitPointerLock?.() // the player needs the cursor for the button
       const card = results.querySelector('.card')
       card.classList.toggle('lost', !r.won)
-      results.querySelector('.title').textContent = r.won ? 'DUEL WON!' : 'DUEL LOST'
-      results.querySelector('.sub').textContent = `Duel ${r.level}`
+      results.querySelector('.title').textContent = r.title ?? (r.won ? 'DUEL WON!' : 'DUEL LOST')
+      results.querySelector('.sub').textContent = r.sub ?? `Duel ${r.level}`
+      // Bot Hunt: three stars, each with what earned it.
+      const st = results.querySelector('.stars')
+      st.innerHTML = r.stars ? r.stars.got.map((g, i) => `<div class="star${g ? ' on' : ''}" style="--i:${i}"><b>★</b><span>${r.stars.labels[i]}</span></div>`).join('') : ''
+      st.style.display = r.stars ? '' : 'none'
       results.querySelector('.rows').innerHTML = r.rows
         .map(
           (row, i) =>
             `<div class="row" style="--i:${i}"><span class="label">${row.label}</span><span class="count">${row.count === null ? '' : `×${row.count}`}</span><span class="amt">${ICON.coin}+${formatCoins(row.coins)}</span></div>`,
         )
         .join('')
-      results.querySelector('.extra').innerHTML = r.winsGained ? `${ICON.trophy}+${r.winsGained} Win` : 'Upgrade your tank and try again!'
+      results.querySelector('.extra').innerHTML = r.winsGained ? `${ICON.trophy}+${r.winsGained} Win` : (r.extra ?? 'Upgrade your tank and try again!')
       results.querySelector('.go').textContent = r.won ? `Next: ${r.next}` : `Retry ${r.next}`
       const totalEl = results.querySelector('.total b')
       totalEl.textContent = '0'
@@ -603,12 +646,16 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
       setTimeout(() => d.remove(), 950)
     },
 
-    // items: [{ id, name, power?, hp, max, screen: {x, y} | null }]
+    // items: [{ id, name, power?, hp, max, screen: {x, y} | null, lock?: 'locking' | 'locked' }]
     labels(items) {
       const seen = new Set()
       for (const it of items) {
         seen.add(it.id)
         let e = labelEls.get(it.id)
+        if (e) {
+          e.classList.toggle('locking', it.lock === 'locking')
+          e.classList.toggle('locked', it.lock === 'locked')
+        }
         if (!e) {
           e = el('div', 'enemy-tag outlined', `<span class="nm"></span><span class="pw">${ICON.bolt}<b></b></span><div class="hp"><i></i></div>`)
           labels.appendChild(e)
@@ -621,7 +668,10 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
         e.style.display = ''
         e.style.left = `${it.screen.x}px`
         e.style.top = `${it.screen.y}px`
-        if (e.dataset.name !== it.name) e.firstChild.textContent = e.dataset.name = it.name
+        if (e.dataset.name !== it.name) {
+          e.firstChild.textContent = e.dataset.name = it.name
+          e.classList.toggle('boss', !!it.boss)
+        }
         const pw = it.power ? formatCoins(it.power) : ''
         if (e.dataset.pw !== pw) {
           e.dataset.pw = pw
@@ -636,6 +686,42 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
           labelEls.delete(id)
         }
       }
+    },
+
+    // Bot Hunt: { stage, wave, waves, left, time, par, revive, boss, breakT } | null
+    setHunt(h) {
+      set('hOn', !!h, (v) => {
+        huntEl.classList.toggle('hidden', !v)
+        placeTutor()
+      })
+      if (!h) return
+      set('hStg', h.stage, (v) => (huntEl.querySelector('.stg').textContent = `STAGE ${v}`))
+      set('hWv', h.breakT > 0 ? `NEXT WAVE ${Math.ceil(h.breakT)}` : `WAVE ${h.wave}/${h.waves}`, (v) => (huntEl.querySelector('.wv').textContent = v))
+      set('hLeft', h.left, (v) => (huntEl.querySelector('.left').textContent = `☠ ${v}`))
+      const t = Math.floor(h.time)
+      set('hClk', `${t}|${t > h.par}`, () => {
+        const c = huntEl.querySelector('.clk')
+        c.textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, '0')}`
+        c.classList.toggle('over', t > h.par)
+      })
+      set('hRev', h.revive, (v) => huntEl.querySelector('.rev').classList.toggle('used', !v))
+    },
+
+    // { name, hp, max, shield, phases: [fractions], raging } | null
+    bossBar(b) {
+      set('bossOn', b ? b.name : null, (v) => {
+        bossEl.classList.toggle('hidden', !v)
+        if (!v) return
+        bossEl.querySelector('.bname').innerHTML = `<span class="crown">♛</span> ${v.toUpperCase()}`
+        const track = bossEl.querySelector('.track')
+        track.querySelectorAll('.tick').forEach((t) => t.remove())
+        for (const f of b.phases) track.appendChild(el('i', 'tick', '')).style.left = `${f * 100}%`
+        placeTutor()
+      })
+      if (!b) return
+      set('bossHp', Math.round((b.hp / b.max) * 1000), (v) => (bossEl.querySelector('.fill').style.width = `${v / 10}%`))
+      set('bossSh', Math.round((Math.min(b.shield, b.max) / b.max) * 1000), (v) => (bossEl.querySelector('.shield').style.width = `${v / 10}%`))
+      set('bossRage', !!b.raging, (v) => bossEl.classList.toggle('raging', v))
     },
 
     setFps(text) {

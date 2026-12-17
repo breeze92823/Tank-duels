@@ -57,9 +57,9 @@ export function createLobAim(scene) {
   let pulse = 0
 
   return {
-    // tank: the player's tank; show: napalm selected and alive.
+    // tank: the player's tank; show: a lobbed weapon selected and alive.
     update(dt, tank, show) {
-      const spec = tank.weaponSpec('napalm')
+      const spec = tank.weaponSpec(tank.weapon)
       if (!show) {
         dots.visible = disc.visible = false
         return
@@ -91,7 +91,7 @@ export function createLobAim(scene) {
         if (pos.y < -5) break
       }
       // Dots evenly along the traced points (skipping the first bit inside the launcher's flash).
-      const loaded = tank.ammo.napalm > 0
+      const loaded = tank.ammo[tank.weapon] > 0
       dotMat.opacity = loaded ? 0.95 : 0.35
       const first = 3
       const usable = Math.max(1, count - first)

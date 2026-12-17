@@ -305,6 +305,91 @@ body.shopping .hud .abilities {
   color: #1d2026;
 }
 
+/* Tabs (stalls that also sell weapons) */
+.shop-panel .tabs {
+  display: flex;
+  gap: 6px;
+  padding: 8px 10px 0;
+}
+.shop-panel .tab {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: 700 15px 'Fredoka', system-ui, sans-serif;
+}
+.shop-panel .tab.on {
+  background: var(--accent);
+  color: #1d2026;
+}
+.shop .item .name small {
+  font-size: 0.7em;
+  opacity: 0.75;
+}
+
+/* Arsenal weapon cards */
+.shop .item.weapon .top {
+  justify-content: flex-start;
+  align-items: center;
+  gap: 12px;
+}
+.shop .item.weapon.worn {
+  border-color: var(--accent);
+}
+.shop .wicon {
+  flex: none;
+  width: 64px;
+  height: 46px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.3);
+  font: 700 24px 'Fredoka', system-ui, sans-serif;
+  color: rgba(255, 255, 255, 0.35);
+}
+.shop .wicon svg {
+  width: 52px;
+  height: 38px;
+}
+.shop .wbars {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.shop .wbar {
+  display: grid;
+  grid-template-columns: 5.5em 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.shop .wbar i {
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.shop .wbar b {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.shop .item.weapon.soon {
+  opacity: 0.55;
+}
+.shop .soonTag {
+  align-self: flex-start;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.35);
+  font-weight: 700;
+  font-size: 13px;
+}
+
 /* Paint cards */
 .shop .item.paint {
   align-items: stretch;

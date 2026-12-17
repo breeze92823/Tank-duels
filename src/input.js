@@ -5,6 +5,8 @@
 // zoom (consumed by camera.js), edge-triggered actions cleared by their consumer.
 // Touch controls (touch.js) write look/zoom/jump directly and move/sprint via
 // setTouchMove/setTouchSprint, which are merged with the keys here.
+import { SLOTS } from './config.js'
+
 export const inputState = {
   move: { x: 0, z: 0 }, // x = strafe (+ right), z = forward (+ forward)
   look: { dx: 0, dy: 0 }, // raw pixels since the camera last read them
@@ -16,8 +18,9 @@ export const inputState = {
   fire: false, // held
   fireTap: false, // edge: a click where pointer lock is refused
   aimZoom: false, // held (right mouse / touch toggle)
-  weapon: null, // 'cannon' | 'napalm' when a slot key was pressed (edge)
+  slot: null, // 'main' | 'secondary' (config SLOTS) when a slot key was pressed (edge)
   interact: false, // edge: E (hub stalls / Launch Pad)
+  support: false, // edge: R / the Support hotbar slot
 }
 
 // One wheel notch per WheelEvent.deltaMode (pixels, lines, pages), so a trackpad
@@ -83,11 +86,12 @@ export function install(showMenu, canvasEl) {
     held.add(e.code)
     if (e.code === 'Space') inputState.jump = true
     if (e.code === 'KeyQ' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') inputState.dash = true
-    if (e.code === 'Digit1' || e.code === 'Numpad1') inputState.weapon = 'cannon'
-    if (e.code === 'Digit2' || e.code === 'Numpad2') inputState.weapon = 'napalm'
+    if (e.code === 'Digit1' || e.code === 'Numpad1') inputState.slot = SLOTS[0]
+    if (e.code === 'Digit2' || e.code === 'Numpad2') inputState.slot = SLOTS[1]
     if (e.code === 'Digit3' || e.code === 'Numpad3' || e.code === 'KeyE') inputState.boost = true
     if (e.code === 'KeyF') inputState.fire = true
     if (e.code === 'KeyE') inputState.interact = true // hub: use the stall / Launch Pad (flow.js)
+    if (e.code === 'KeyR') inputState.support = true // the Support item's active part (support.js)
     keyActions.get(e.code)?.()
     recomputeMove()
   })

@@ -398,3 +398,7 @@ body.in-hub .touch-btn.fire,
 body.in-hub .touch-btn.zoom {
   display: none;
 }
+
+/* Boss duel (Phase 2 milestone 6): the Duel card turns gold on a boss level. */
+.hub-modal .mode.boss { box-shadow: 0 0 0 3px #e2b33c, 0 0 18px rgba(226, 179, 60, 0.45); }
+.hub-modal .mode.boss .name { color: #ffd23f; }

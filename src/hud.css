@@ -606,6 +606,30 @@
   font-size: clamp(11px, 1.6vmin, 15px);
   white-space: nowrap;
 }
+/* Lock-on (homing missiles): brackets close in while locking, solid red when locked. */
+.enemy-tag.locking::before,
+.enemy-tag.locked::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 130%;
+  width: clamp(54px, 9vmin, 90px);
+  height: clamp(54px, 9vmin, 90px);
+  transform: translate(-50%, 0);
+  border: 3px dashed #ff6a5a;
+  border-radius: 12px;
+  animation: lockspin 0.8s linear infinite;
+}
+.enemy-tag.locked::before {
+  border-style: solid;
+  border-color: #ff2a2a;
+  box-shadow: 0 0 12px #ff2a2a;
+  animation: none;
+}
+@keyframes lockspin {
+  0% { transform: translate(-50%, 0) rotate(0deg) scale(1.3); }
+  100% { transform: translate(-50%, 0) rotate(90deg) scale(0.9); }
+}
 .enemy-tag .pw {
   display: flex;
   align-items: center;
@@ -937,6 +961,114 @@
   background: rgba(40, 42, 50, 0.82);
   clip-path: polygon(0 0, 100% 0, 92% 100%, 8% 100%);
 }
+/* Bot Hunt strip (top centre; top set by hud.js placeBoard). */
+.huntboard {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: clamp(8px, 1.6vw, 18px);
+  padding: clamp(6px, 1vmin, 10px) clamp(12px, 2vw, 22px);
+  background: rgba(40, 42, 50, 0.82);
+  border-radius: 10px;
+  box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.25);
+  font-weight: 700;
+  font-size: clamp(15px, 2.8vmin, 26px);
+  white-space: nowrap;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+.huntboard.hidden { opacity: 0; }
+.huntboard .stg { color: #ffd23f; }
+.huntboard .left { color: #ff8a6a; }
+.huntboard .clk { color: #fff; min-width: 2.6em; text-align: center; }
+.huntboard .clk.over { color: #ff9f1c; }
+.huntboard .rev { color: #ff4a6a; text-shadow: 0 0 8px rgba(255, 74, 106, 0.7); }
+.huntboard .rev.used { color: #555; text-shadow: none; }
+
+/* Results: Bot Hunt stars. */
+.results .stars {
+  display: flex;
+  justify-content: center;
+  gap: clamp(10px, 3vw, 26px);
+  margin: 2px 0 6px;
+}
+.results .star {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-size: clamp(11px, 1.8vmin, 14px);
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.55);
+}
+.results .star b {
+  font-size: clamp(34px, 7vmin, 54px);
+  line-height: 1;
+  color: #3a3d46;
+  -webkit-text-stroke: 2px #1d1f25;
+}
+.results .star.on { color: #fff; }
+.results .star.on b {
+  color: #ffd23f;
+  text-shadow: 0 0 14px rgba(255, 210, 63, 0.7);
+  animation: popin 0.5s cubic-bezier(0.25, 1.8, 0.5, 1) both;
+  animation-delay: calc(0.3s + var(--i) * 0.25s);
+}
+
+/* Boss health bar (under the scoreboard; top set by hud.js placeBoard). */
+.bossbar {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(560px, 82vw);
+  text-align: center;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+.bossbar.hidden { opacity: 0; }
+.bossbar .bname {
+  font-weight: 700;
+  font-size: clamp(15px, 2.6vmin, 22px);
+  letter-spacing: 0.08em;
+  color: #ffd23f;
+  margin-bottom: 3px;
+}
+.bossbar .crown { color: #ffd23f; }
+.bossbar .track {
+  position: relative;
+  height: clamp(12px, 2vmin, 18px);
+  background: rgba(20, 20, 26, 0.8);
+  border: 2px solid #17171c;
+  border-radius: 6px;
+  overflow: hidden;
+  box-shadow: 0 0 0 2px rgba(226, 179, 60, 0.75);
+}
+.bossbar .fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(#ff6a4a, #c4231a);
+  transition: width 0.2s;
+}
+.bossbar .shield {
+  position: absolute;
+  inset: 0 auto 55% 0;
+  background: linear-gradient(#9ff2ff, #43e6ff);
+  box-shadow: 0 0 8px #43e6ff;
+  transition: width 0.15s;
+}
+.bossbar .tick {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: rgba(255, 255, 255, 0.75);
+}
+.bossbar.raging .fill { background: linear-gradient(#ff3a2a, #8a0f08); animation: lowhp 0.6s infinite; }
+.bossbar.raging .bname { color: #ff5b4a; }
+.enemy-tag.boss .nm { color: #ffd23f; }
+
 .board .clock.low { color: #ff5b4a; animation: lowhp 0.8s infinite; }
 
 /* Tutorial banner variants: no progress bar (messages), saluting commander. */

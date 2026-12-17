@@ -5,27 +5,29 @@
 //   boot camp --done--> Hub --Launch Pad: Duel--> duel ... results --Hub--> Hub
 //                                                         \--Next/Retry--> next duel
 //                       Hub --Test Range booth--> Test Range --Exit--> Hub (on that booth's pad)
-import { botCount, teamPower } from './loadout.js'
-import { duelReward } from './economy.js'
+import { duelLineup, fmtLineup, huntStage, isBossLevel, teamPower } from './loadout.js'
+import { BOSS, HUNT } from './config.js'
+import { duelReward, huntReward } from './economy.js'
 import { isTouchUi } from './touch.js'
 
 // shop: the stall shop (shop.js); onStallOpen(zone, viaPointer) opens it.
 // range: the Test Range (range.js); onRangeEnter / onRangeExit set up and undo its panel and Try.
-export function createFlow({ game, hub, arena, range, hud, ui, clouds, shop, onStallOpen, onRangeEnter, onRangeExit }) {
+export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, shop, onStallOpen, onRangeEnter, onRangeExit }) {
   const player = game.player
   let area = 'arena'
   let busy = false // mid-fade: input held, no prompts
   let zone = null
 
-  // 'hub' | 'arena' (boot camp, duels) | 'range'
+  // 'hub' | 'arena' (boot camp, duels) | 'range' | 'yard' (Bot Hunt's Scrapyard)
   function setArea(next) {
     if (area === 'range' && next !== 'range') onRangeExit?.()
     area = next
     const inHub = next === 'hub'
     hub.setVisible(inHub)
     range?.setVisible(next === 'range')
+    yard?.setVisible(next === 'yard')
     arena.visible = next === 'arena'
-    const c = inHub ? hub.center : next === 'range' ? range.center : { x: 0, z: 0 }
+    const c = inHub ? hub.center : next === 'range' ? range.center : next === 'yard' ? yard.center : { x: 0, z: 0 }
     clouds.setCenter(c.x, c.z)
     hud.setMode(inHub ? 'hub' : 'battle')
     document.body.classList.toggle('in-hub', inHub)
@@ -89,6 +91,15 @@ export function createFlow({ game, hub, arena, range, hud, ui, clouds, shop, onS
       })
     },
 
+    startHunt(stage) {
+      return move(() => {
+        ui.closeModes()
+        shop?.close()
+        setArea('yard')
+        game.startHunt(stage)
+      })
+    },
+
     // Boot camp runs in the arena.
     enterTutorial() {
       setArea('arena')
@@ -104,13 +115,23 @@ export function createFlow({ game, hub, arena, range, hud, ui, clouds, shop, onS
       if (zone.kind === 'launch') {
         ui.openModes(
           {
-            top: game.nextLevel, // the highest unlocked; any level below can be replayed
             yourPower: player.power,
-            levelInfo: (L) => ({ enemies: botCount(L), enemyPower: teamPower(L), reward: duelReward(L) }),
+            modes: {
+              // top: the highest unlocked; anything below can be replayed.
+              duel: { top: game.nextLevel, levelInfo: (L) => ({ enemies: fmtLineup(duelLineup(L)), boss: isBossLevel(L), enemyPower: teamPower(L), reward: duelReward(L) * (isBossLevel(L) ? BOSS.reward : 1) }) },
+              botHunt: {
+                top: game.profile?.data.hunt.top ?? 1,
+                levelInfo: (S) => {
+                  const h = huntStage(S)
+                  return { enemies: `${h.count} tanks in ${h.waves.length} waves`, boss: h.boss, enemyPower: h.power, reward: huntReward(S), stars: game.profile?.data.hunt.stars[S] ?? 0 }
+                },
+              },
+            },
           },
           {
             onPick: (id, viaPointer, level) => {
               if (id === 'duel') flow.startDuel(level)
+              else if (id === 'botHunt') flow.startHunt(level)
             },
             onClose: () => ui.closeModes(),
           },

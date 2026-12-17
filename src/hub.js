@@ -327,6 +327,22 @@ function decorate(batch, s, P) {
       batch.add(new ConeGeometry(0.32, 0.7, 12), '#2b2f3a', P(x, 2.85, -3.6))
       batch.add(B(0.9, 0.06, 0.06), '#2b2f3a', P(x, 0.55, -3.6))
     }
+  } else if (s.id === 'drones') {
+    // Drones on a shelf, landing pads with glowing rings, a charging rack.
+    for (let i = 0; i < 3; i++) {
+      const x = -2.8 + i * 2.8
+      batch.add(C(0.7, 0.75, 0.12, 12), '#2b2f3a', P(x, 0.85, -3.8))
+      batch.add(B(0.6, 0.18, 0.6), '#5a6170', P(x, 1.05, -3.8))
+      for (const [dx, dz] of [
+        [0.4, 0.4],
+        [-0.4, 0.4],
+        [0.4, -0.4],
+        [-0.4, -0.4],
+      ])
+        batch.add(C(0.2, 0.2, 0.03, 8), '#9aa1b2', P(x + dx, 1.15, -3.8 + dz))
+    }
+    batch.add(B(7, 0.15, 0.5), '#6a5240', P(0, 2.6, -4.6))
+    for (let i = 0; i < 5; i++) batch.add(B(0.5, 0.15, 0.5), '#3b3f48', P(-2.4 + i * 1.2, 2.8, -4.6))
   } else if (s.id === 'testRange') {
     // Target boards on the back wall and a sandbag firing step.
     for (let i = 0; i < 3; i++) {

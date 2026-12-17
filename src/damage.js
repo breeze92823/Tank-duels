@@ -408,6 +408,10 @@ export class DamageModel {
   // the collider normal n. Traces it onto the real armour, works out the zone and slope,
   // wears components, knocks parts off, leaves a mark and plays the zone's effects.
   // Returns { amount, zone, tag, ricochet, normal } (amount already dealt).
+  // kind: the weapon's damageType (config WEAPONS): 'kinetic' | 'fire' | 'energy' (never
+  // ricochets, ignores slope, penetrates) | 'explosive' (rockets, mines: never ricochets,
+  // ignores slope, x1.2 on the deck). spec.caliber 'small' (autocannon, flak pellets):
+  // smaller holes and no fittings knocked off per round (a burst would strip a tank).
   hit(spec, kind, x, y, z, dir, n, attacker, fx, audio, blue = false) {
     const t = this.tank
     const M = this.M
@@ -432,8 +436,9 @@ export class DamageModel {
     const c = this.classify(obj, point, normal, hitInfo)
     const cosI = Math.max(0, -(dir.x * normal.x + dir.y * normal.y + dir.z * normal.z))
     let mult = DAMAGE.zones[c.zone] ?? 1
+    if (kind === 'explosive' && c.zone === 'deck') mult *= 1.2
     let ricochet = false
-    if (kind === 'cannon') {
+    if (kind === 'kinetic') {
       if (DAMAGE.canRicochet.includes(c.zone) && cosI < DAMAGE.ricochetCos && t.alive) {
         ricochet = true
         mult = DAMAGE.ricochetMult
@@ -447,9 +452,10 @@ export class DamageModel {
     if (wasAlive && amount > 0) this.wearFrom(c, amount * (ricochet ? 0.3 : 1), attacker, fx, audio, point)
 
     // Parts knocked off: the one struck, plus anything right next to a penetrating blast.
-    if (!ricochet || kind === 'napalm') {
+    const small = spec.caliber === 'small'
+    if ((!ricochet || kind === 'fire') && !small) {
       if (c.part >= 0) this.losePart(c.part, fx, audio, dir)
-      if (kind === 'cannon') this.loseNear(point, 0.55, fx, audio, dir)
+      if (kind === 'kinetic' || kind === 'energy' || kind === 'explosive') this.loseNear(point, 0.55, fx, audio, dir)
     }
     if (c.antenna && M.antenna.visible) {
       M.antenna.visible = false
@@ -462,11 +468,12 @@ export class DamageModel {
     // A mark on the armour.
     if (c.frame) {
       if (ricochet) this.addDecal(c.frame, point, normal, dir, CELL.gouge, 0.8 + rand() * 0.3, 0.9, 1.2, 0)
-      else if (kind === 'napalm') this.addDecal(c.frame, point, normal, dir, CELL.char, 1.6 + rand() * 0.5, 1, 2, 0)
+      else if (kind === 'fire') this.addDecal(c.frame, point, normal, dir, CELL.char, 1.6 + rand() * 0.5, 1, 2, 0)
+      else if (small) this.addDecal(c.frame, point, normal, dir, CELL.hole, 0.26 + rand() * 0.08, 1, DAMAGE.holeHeat * 0.5, 0)
       else this.addDecal(c.frame, point, normal, dir, CELL.hole, 0.62 + rand() * 0.18, 1, DAMAGE.holeHeat, DAMAGE.holeSmoke)
     }
-    if (kind === 'napalm') this.addFire(c.frame ?? 'hull', point, 0.5, 4 + rand() * 2, 0, null, blue)
-    this.grime = Math.min(1, this.grime + (kind === 'napalm' ? 0.18 : ricochet ? 0.01 : 0.05))
+    if (kind === 'fire') this.addFire(c.frame ?? 'hull', point, 0.5, 4 + rand() * 2, 0, null, blue)
+    this.grime = Math.min(1, this.grime + (kind === 'fire' ? 0.18 : ricochet ? 0.01 : 0.05))
 
     // The zone's effects.
     const nx = normal.x
@@ -478,7 +485,7 @@ export class DamageModel {
       _d.set(dir.x - 2 * dn * nx, dir.y - 2 * dn * ny, dir.z - 2 * dn * nz).normalize()
       fx.ricochet(point.x, point.y, point.z, _d.x, _d.y, _d.z)
       audio.ricochet?.(point, t.isPlayer)
-    } else if (kind === 'cannon') fx.penetration(point.x, point.y, point.z, nx, ny, nz, c.zone)
+    } else if ((kind === 'kinetic' || kind === 'energy') && !small) fx.penetration(point.x, point.y, point.z, nx, ny, nz, c.zone)
 
     return { amount, zone: c.zone, tag: ricochet ? 'ricochet' : c.tag, ricochet, normal: { x: nx, y: ny, z: nz }, point: { x: point.x, y: point.y, z: point.z }, reflect: ricochet ? { x: _d.x, y: _d.y, z: _d.z } : null }
   }
@@ -857,7 +864,7 @@ export class DamageModel {
     }
     // A battered gun trails smoke from the muzzle.
     if (W.gun > 0.5 && rand() < dt * 4 * W.gun) {
-      const mz = t.weapon === 'napalm' ? this.M.launcherMuzzle : this.M.muzzle
+      const mz = t.weaponSpec(t.weapon).mount === 'launcher' ? this.M.launcherMuzzle : this.M.muzzle
       mz.getWorldPosition(_o)
       fx.holeSmoke(_o.x, _o.y, _o.z, 0.6)
     }

@@ -5,10 +5,14 @@
 // The pre-Coins save (GAME.legacyStorageKey) is migrated once: its Wins, duel level and
 // flags carry over, and every duel it had already won is paid out in Coins, so nobody
 // starts the economy from zero. The old key is left in place.
-import { DEFAULT_PAINT, ECONOMY, GAME, PAINTS, UPGRADES } from './config.js'
+import { DEFAULT_LOADOUT, DEFAULT_PAINT, ECONOMY, GAME, HUNT, PAINTS, SLOTS, UPGRADES, WEAPONS } from './config.js'
 import { tierOf } from './loadout.js'
 
 const LINES = Object.keys(UPGRADES.lines)
+// Upgrade lines renamed in Phase 2 (old save key -> new line).
+const OLD_LINE = { main: 'cannon', secondary: 'napalm' }
+// Weapons everyone owns from the start (price 0).
+const FREE_WEAPONS = Object.keys(WEAPONS).filter((id) => !WEAPONS[id].price)
 
 // Dev server only (always false in a build): the counter stays full and buying is free.
 // The save keeps the real balance, so it comes back when this is turned off.
@@ -35,7 +39,19 @@ const int = (v, min, max, def) => {
 function sanitize(raw) {
   const d = raw && typeof raw === 'object' ? raw : {}
   const levels = {}
-  for (const k of LINES) levels[k] = int(d.levels?.[k], 1, UPGRADES.maxLevel, 1)
+  for (const k of LINES) levels[k] = int(d.levels?.[k] ?? d.levels?.[OLD_LINE[k]], 1, UPGRADES.maxLevel, 1)
+  // Owned weapons (known ids only, the free ones always) and the equipped one per slot
+  // (owned and of that slot, else the default).
+  const weapons = [...FREE_WEAPONS]
+  for (const id of Array.isArray(d.weapons) ? d.weapons : []) if (WEAPONS[id] && !weapons.includes(id)) weapons.push(id)
+  const loadout = {}
+  for (const slot of SLOTS) {
+    const id = d.loadout?.[slot]
+    loadout[slot] = weapons.includes(id) && WEAPONS[id].slot === slot ? id : DEFAULT_LOADOUT[slot]
+  }
+  // Support (Drone Hangar): an owned support item, or none.
+  const sup = d.loadout?.support
+  loadout.support = weapons.includes(sup) && WEAPONS[sup].slot === 'support' ? sup : null
   // Owned paints (known ids only, the default always owned) and the equipped one.
   const paints = [DEFAULT_PAINT]
   for (const id of Array.isArray(d.paints) ? d.paints : []) if (PAINTS[id] && !paints.includes(id)) paints.push(id)
@@ -45,8 +61,12 @@ function sanitize(raw) {
     best: int(d.best, 0, 1e6, 0), // highest duel level won
     round: int(d.round, 1, 1e6, 1), // the next duel level
     levels,
+    weapons,
+    loadout,
     paints,
     paint: paints.includes(d.paint) ? d.paint : DEFAULT_PAINT,
+    // Bot Hunt: the highest unlocked stage and the best stars (1-3) per cleared stage.
+    hunt: { top: int(d.hunt?.top, 1, 1e6, 1), stars: Object.fromEntries(Object.entries(d.hunt?.stars ?? {}).filter(([k, v]) => Number(k) >= 1 && v >= 1 && v <= 3).map(([k, v]) => [String(Math.round(Number(k))), Math.round(v)])) },
     tutorialDone: !!d.tutorialDone,
     tutorialPaid: !!d.tutorialPaid,
     firstDuelDone: !!d.firstDuelDone,
@@ -117,6 +137,9 @@ export function createProfile() {
     // Why the next level can't be bought: null (it can), 'max', 'wins' (its Mk tier is
     // locked) or 'coins'.
     blocker(line) {
+      // A slot line with nothing in its slot (Support before your first drone): nothing to upgrade.
+      const slot = UPGRADES.lines[line].slot
+      if (slot && !data.loadout[slot]) return 'empty'
       const level = data.levels[line]
       const cost = upgradeCost(line, level)
       if (cost === null) return 'max'
@@ -133,6 +156,34 @@ export function createProfile() {
       const level = ++data.levels[line]
       changed()
       return { ok: true, level, cost, tierUp: tierOf(level) !== tierOf(level - 1) }
+    },
+
+    // --- Weapons (Arsenal: unlock once with Coins + a Wins gate, then equip per slot) -------
+    // Why a weapon can't be bought: null (it can), 'owned', 'wins' or 'coins'.
+    weaponBlocker(id) {
+      const w = WEAPONS[id]
+      if (data.weapons.includes(id)) return 'owned'
+      if (data.wins < (w.wins ?? 0)) return 'wins'
+      if (data.coins < (w.price ?? 0)) return 'coins'
+      return null
+    },
+    // Buys it and equips it in its slot. { ok, reason? }
+    buyWeapon(id) {
+      if (!WEAPONS[id]) return { ok: false, reason: 'unknown' }
+      const reason = profile.weaponBlocker(id)
+      if (reason) return { ok: false, reason }
+      spend(WEAPONS[id].price ?? 0)
+      data.weapons.push(id)
+      data.loadout[WEAPONS[id].slot] = id
+      changed()
+      return { ok: true }
+    },
+    equipWeapon(id) {
+      const w = WEAPONS[id]
+      if (!w || !data.weapons.includes(id) || data.loadout[w.slot] === id) return false
+      data.loadout[w.slot] = id
+      changed()
+      return true
     },
 
     // --- Paints (cosmetic, Coins only) ------------------------------------------------------
@@ -163,6 +214,18 @@ export function createProfile() {
     // --- Duels & flags -----------------------------------------------------------------
     // Every duel won counts as a Win (replays of easier levels too); winning your top level
     // unlocks the next one.
+    // Bot Hunt stage S cleared with `stars`: the first clear pays HUNT.firstClearWins and
+    // unlocks the next stage; best stars kept. Returns { firstClear, newBest }.
+    clearStage(stage, stars) {
+      const key = String(stage)
+      const had = data.hunt.stars[key] ?? 0
+      const firstClear = !had
+      if (firstClear) data.wins += HUNT.firstClearWins
+      data.hunt.stars[key] = Math.max(had, stars)
+      data.hunt.top = Math.max(data.hunt.top, stage + 1)
+      changed()
+      return { firstClear, newBest: stars > had }
+    },
     winDuel(level) {
       data.wins++
       data.best = Math.max(data.best, level)
