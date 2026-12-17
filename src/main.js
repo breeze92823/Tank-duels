@@ -33,6 +33,7 @@ import { createGame } from './game.js'
 import { createProfile } from './profile.js'
 import { earnVideoItem, initNet, net, takePendingFfa, onChat, onLeaderboard, saveNow, sendAvatar, sendChat, sendEmote, sendLook, sendPose } from './net.js'
 import { createRemotePlayers } from './remotePlayers.js'
+import { myCountry, refreshMyCountry } from './country.js'
 import { createVideoItems } from './videoItems.js'
 import { createTutorial } from './tutorial.js'
 import { createLobAim } from './lobAim.js'
@@ -100,7 +101,7 @@ bloxity.defineBoards([
   { id: 'best-duel', label: 'Best Duel', format: 'number', reset: 'none' },
   { id: 'weekly-wins', label: 'Wins this week', mode: 'sum', format: 'compact', reset: 'weekly' },
 ])
-bloxity.declareScreens({ menu: {}, panel: {}, results: {}, gameplay: {}, lobby: {} })
+bloxity.declareScreens({ panel: {}, results: {}, gameplay: {} })
 // Ad breaks (a midroll at a natural break, a rewarded video): pause the game and mute until it ends.
 let adPaused = false
 bloxity.onAdBreak(
@@ -212,13 +213,21 @@ const netReady = initNet(profile) // loads the signed-in player's save from the 
 const yard = buildScrapyard(scene)
 const deathUi = createDeathUi()
 let videoItems = null // created once the HUD exists (below)
-// What the others see of this tank in the Hub: paint, upgrade levels (-> Mk kits) and weapons.
-const pushLook = () => sendLook({ paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout } })
+// What the others see of this tank in the Hub: paint, upgrade levels (-> Mk kits), weapons and the
+// country whose flag flies on the antenna (country.js).
+const pushLook = () => sendLook({ paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout }, country: myCountry() })
 profile.onChange(pushLook)
 pushLook()
 const game = createGame({ scene, fx, weapons, hud, project, profile, yard, death: deathUi })
 Object.assign(weaponHooks, game.hooks)
 const player = game.player
+player.setLook({ country: myCountry() })
+// A sign-in may carry a country (should Boxity ever send one): fly that flag instead.
+bloxity.subscribeAuth(() => {
+  if (!refreshMyCountry()) return
+  player.setLook({ country: myCountry() })
+  pushLook()
+})
 const hubUi = createHubUi({ onInteract: (viaPointer) => flow.interact(viaPointer), onLeaderboard: () => bloxity.openLeaderboard('wins') })
 onLeaderboard((lb) => hubUi.setLeaderboard(lb, net.connected))
 
@@ -429,11 +438,11 @@ bloxity.onReservedAreas((areas) => hud.setReserved(areas))
 // The server's save decides whether this account already did the boot camp (a fresh browser with a
 // returning account must not see it), so wait for it briefly; offline it resolves at once.
 await netReady
-// Free-for-All: the lobby / spectate panel and the way out (ffa.js).
+// Free-for-All: the arena panel and the way out (ffa.js).
 game.ffa.bind({ ui: hubUi, exitToHub: () => flow.enterHub() })
 if (profile.data.tutorialDone) {
   flow.enterHub({ instant: true })
-  // Opened from a friend's invite into a Free-for-All lobby (net.js): straight in.
+  // Opened from a friend's invite into a Free-for-All arena (net.js): straight in.
   const invite = takePendingFfa()
   if (invite) flow.startFfa(invite)
 } else {
@@ -575,13 +584,13 @@ function playerControls() {
   c.throttle = results ? 0 : mv.z
   c.steer = results ? 0 : -mv.x // D turns right (clockwise seen from above)
   c.mag = results ? 0 : Math.min(1, Math.hypot(mv.x, mv.z))
-  const canFire = game.state.phase !== 'intro' && game.state.phase !== 'lobby' && !results && !inHub
+  const canFire = game.state.phase !== 'intro' && !(game.state.mode === 'ffa' && game.ffa.phase !== 'playing') && !results && !inHub
   // E in a hub zone uses it (and doesn't also boost); elsewhere E is Speed as usual.
   // Support (R / its slot): asks support.js to fire the item's active part (not in the Hub).
   if (inputState.support) {
     inputState.support = false
     // Free-for-All: the server owns armour, so a repair or a shield would only fool this screen.
-    const blocked = game.state.mode === 'ffa' && (game.state.phase === 'lobby' || FFA.blockedSupport.includes(player.weaponSpec(player.loadout.support ?? '')?.role))
+    const blocked = game.state.mode === 'ffa' && (game.ffa.phase !== 'playing' || FFA.blockedSupport.includes(player.weaponSpec(player.loadout.support ?? '')?.role))
     if (!inHub && !results && player.loadout.support && !blocked) player.supportReq = true
     else if (blocked && player.loadout.support) hud.message('NOT HERE', 'Repairs and shields are off in Free-for-All', 1.2, '#ffb36b')
   }
@@ -710,8 +719,10 @@ renderer.setAnimationLoop(() => {
   prevTurret = player.turretYaw
   tutorial.update(rawDt)
 
-  // Boxity banners follow the screen that is showing; an emote ends when the tank moves.
-  bloxity.adScreen(game.state.phase === 'results' ? 'results' : game.state.mode === 'ffa' && game.state.phase === 'lobby' ? 'lobby' : flow.area === 'hub' ? (shop.isOpen || hubUi.modalOpen ? 'panel' : 'menu') : 'gameplay')
+  // Boxity banners follow the screen that is showing: only a panel (shop / picker) or the results screen
+  // may carry them; whenever the tank is being driven (Hub, lobby, battle, range) it is 'gameplay' = no
+  // banners. An emote ends when the tank moves.
+  bloxity.adScreen(game.state.phase === 'results' ? 'results' : flow.area === 'hub' && (shop.isOpen || hubUi.modalOpen) ? 'panel' : 'gameplay')
   if (emotes.playing) {
     const v = player.body.linvel()
     if (Math.hypot(v.x, v.z) > 3 || !player.alive) {
@@ -721,10 +732,11 @@ renderer.setAnimationLoop(() => {
   }
   videoItems.tick()
 
-  // Shared Hub: send this tank's pose (the others draw it) and draw theirs.
+  // Shared Hub: send this tank's pose (the others draw it) and draw theirs. In the Free-for-All arena the
+  // area is 'ffa' (no position: the Launch Pad only counts who is in there).
   const inHub = flow.area === 'hub'
   const R = player.model.root
-  sendPose(inHub ? { x: R.position.x, y: R.position.y, z: R.position.z, qx: R.quaternion.x, qy: R.quaternion.y, qz: R.quaternion.z, qw: R.quaternion.w, turret: player.turretYaw, gun: player.gunElev, speed: player.speed, area: 'hub' } : { area: '' }, HUB_PRESENCE.poseHz)
+  sendPose(inHub ? { x: R.position.x, y: R.position.y, z: R.position.z, qx: R.quaternion.x, qy: R.quaternion.y, qz: R.quaternion.z, qw: R.quaternion.w, turret: player.turretYaw, gun: player.gunElev, speed: player.speed, area: 'hub' } : { area: game.ffa.active ? 'ffa' : '' }, HUB_PRESENCE.poseHz)
   remotes.update(rawDt, elapsed, inHub, camera.position)
   chatBubble.update(player.alive && !shop.isOpen ? project(_aim.copy(player.renderPosition).setY(player.renderPosition.y + 4.2)) : null)
 

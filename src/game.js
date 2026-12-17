@@ -358,7 +358,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard, de
 
   // --- Free-for-All (ffa.js) ---
   const ffa = createFfa({ state, player, scene, hud, weapons, profile, project, death, engines })
-  // Into a Free-for-All lobby in the arena (pending: a room an invite already joined, net.js).
+  // Into this Hub room's Free-for-All arena (pending: a room an invite already joined, net.js).
   function startFfa(pending = null) {
     state.deathHold = false
     death?.hide()

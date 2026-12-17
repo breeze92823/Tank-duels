@@ -1,22 +1,26 @@
-// Free-for-All (FFA in config; the server's rooms/FfaRoom.ts owns the rules): last tank standing,
-// 2-8 real players in the arena, a safe zone that shrinks (armour drains outside it).
+// Free-for-All (FFA in config; the server's rooms/FfaRoom.ts owns the rules): a drop-in respawn
+// deathmatch in the arena. One arena per Hub room: everyone in your Hub room who picks Free-for-All is
+// here. No lobby, no rounds: you spawn at once, fight, respawn after FFA.respawnDelay s, leave whenever.
 //
 // Authority: this client simulates only its own tank. Every other player is a Tank switched to a
 // kinematic body (tank.setRemote) that follows their pose from the server, drawn FFA.delayMs in the
 // past and eased between received poses (as the Hub does), so the player's tank collides with it
-// (no driving through) and its rounds hit it. The server owns every tank's armour, the deaths, the
-// zone and the placings: tank.netDamage reports the local player's hits on the others (summed per
-// FFA.hitFlushMs; the server bounds them) and turns every other hit into a flash only. Shots are relayed
-// (`fire`) so the others' rounds fly here too, but only for show.
+// (no driving through) and its rounds hit it. Only the nearest FFA.maxShown are drawn (and solid); the
+// rest stay on the roster. The server owns every tank's armour, the deaths, the kills, spawn points and
+// spawn protection: tank.netDamage reports the local player's hits on the others (summed per
+// FFA.hitFlushMs; the server bounds them) and turns every other hit into a flash only. Shots are
+// relayed (`fire`) so the others' rounds fly here too, but only for show.
 //
-// Flow: Launch Pad -> lobby (drive round the arena, "Waiting for players 2/8 · starts in 12 s", Leave)
-// -> intro countdown -> fight -> eliminated (Boxity death screen, no revive -> spectate) -> results
-// (Coins per kill + by place, +1 Win for 1st; profile.ffaResult) -> Play again / Hub.
-import { Quaternion, Vector3, CylinderGeometry, RingGeometry, Mesh, MeshBasicMaterial, DoubleSide, Color } from 'three'
+// Flow: Launch Pad -> the arena (panel: "N tanks in the arena", Leave) -> destroyed (death screen,
+// Respawn; the server lets you back after FFA.respawnDelay s) -> back at the spawn point farthest from
+// the enemies, protected for FFA.safeTime s -> ... -> Leave: a summary of the visit (Coins were paid per
+// kill on the spot; FFA.pay) -> Play again / Hub.
+import { Quaternion, Vector3 } from 'three'
 import { DEFAULT_PAINT, FFA, PAINTS, WEAPONS } from './config.js'
 import { duelReward } from './economy.js'
 import { statsFor, tiersFor } from './loadout.js'
 import { Tank } from './tank.js'
+import { myCountry } from './country.js'
 import { setCameraTarget } from './camera.js'
 import { getStateCallbacks } from '@colyseus/sdk'
 import { joinFfa, setFfaInvite, canPlayOnline } from './net.js'
@@ -29,27 +33,17 @@ import * as audio from './audio.js'
 const MAX_SNAPS = 12
 const r2 = (n) => Math.round(n * 100) / 100
 const r3 = (n) => Math.round(n * 1000) / 1000
-const _p = new Vector3()
 const _q = new Quaternion()
+const _v = new Vector3()
+const Y = new Vector3(0, 1, 0)
 
-// Spawn slot i on the ring (= server ffa.ts spawnOf), facing the centre.
-export function ffaSpawn(slot) {
-  const a = ((slot + 0.5) / FFA.maxPlayers) * Math.PI * 2
-  const x = Math.sin(a) * FFA.spawnRing
-  const z = Math.cos(a) * FFA.spawnRing
-  return { x, z, facing: Math.atan2(-x, -z) }
-}
+// A roster entry's pose as a spawn: where it is, facing its hull's yaw (the server sets the pose at
+// every spawn: qy = sin(facing / 2), qw = cos(facing / 2)).
+const spawnFrom = (s) => ({ x: s.x, z: s.z, facing: 2 * Math.atan2(s.qy, s.qw) })
+const poseKey = (s) => `${s.x},${s.y},${s.z},${s.qw},${s.qy},${s.qx},${s.turret},${s.gun},${s.speed}`
 
-// Matchmaking band from Power (only players of one band meet).
-export const ffaBand = (power) => FFA.bands.filter((b) => power >= b).length
-export function ffaBandText(power) {
-  const i = ffaBand(power)
-  const lo = FFA.bands[i - 1]
-  const hi = FFA.bands[i]
-  return lo === undefined ? `Power under ${hi}` : hi === undefined ? `Power ${lo}+` : `Power ${lo}-${hi}`
-}
-// What 1st place pays at your top duel level (the Launch Pad card).
-export const ffaWinReward = (level) => Math.round(duelReward(level) * FFA.pay.place[0])
+// What one kill pays at your top duel level (the Launch Pad card).
+export const ffaKillReward = (level) => Math.round(duelReward(level) * FFA.pay.kill)
 
 // The numbers the server bounds this tank's reported hits with: sustained damage per second over its
 // loadout (pellets, pierce, splash, burn, the attack drone) and the biggest magazine dumped at once.
@@ -79,34 +73,26 @@ function firepower(tank) {
 
 // game: { state, player, scene, hud, fx, weapons, profile, project, death, engines }
 export function createFfa({ state, player, scene, hud, weapons, profile, project, death, engines }) {
-  let ui = null // hubUi (main.js bind): the lobby / spectate panel
+  let ui = null // hubUi (main.js bind): the arena panel
   let exitToHub = () => {}
   let room = null
-  let relayRoomId = ''
   let gen = 0 // bumps on every start/stop: a late join from an old attempt is dropped
-  let phase = 'idle' // idle | joining | lobby | playing | spectating | results
+  let phase = 'idle' // idle | joining | playing | dead | results
   let me = null // my roster entry
+  let myLife = -1
   let lastPoseAt = 0
   let lastPoseKey = ''
   let hitAt = 0
-  const hits = new Map() // target sessionId -> armour to report
-  const entries = new Map() // sessionId -> { state, tank, snaps, pose, last, wasAlive, crewKey, crewGen }
-  const pool = [] // spare remote tanks
-  let spectating = null // the entry the camera follows
-  let introShown = false
-  let fightShown = false
+  let cullAt = 0
+  let wantRespawn = false
+  let askAt = 0
   let leaving = false
   let attachedAt = 0
-
-  // --- Zone visuals: a translucent wall (where the zone is) + a ring on the ground (where it is going). 2 draws.
-  const wallMat = new MeshBasicMaterial({ color: new Color(FFA.zoneColor), transparent: true, opacity: 0.22, side: DoubleSide, depthWrite: false })
-  const wall = new Mesh(new CylinderGeometry(1, 1, 1, 72, 1, true), wallMat)
-  wall.renderOrder = 2
-  const ringMat = new MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, side: DoubleSide, depthWrite: false })
-  const ring = new Mesh(new RingGeometry(0.985, 1, 96), ringMat)
-  ring.rotation.x = -Math.PI / 2
-  wall.visible = ring.visible = false
-  scene.add(wall, ring)
+  let streak = 0
+  let visit = null // this visit's tally: { kills, deaths, best, killCoins, bonusCoins, wins }
+  const hits = new Map() // target sessionId -> armour to report
+  const entries = new Map() // sessionId -> { sid, state, tank | null, snaps, pose, last, wasAlive, life, lookKey, crewKey, crewGen }
+  const pool = [] // spare remote tanks
 
   // --- Remote tanks ---------------------------------------------------------------------------------
   function takeTank() {
@@ -118,8 +104,7 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     engines.set(tank, audio.createEngine(false))
     return tank
   }
-  function releaseTank(e) {
-    const t = e.tank
+  function releaseTank(t) {
     t.setCrew(null)
     t.netDamage = null
     t.setActive(false)
@@ -138,7 +123,7 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
         if (a.equipped) await attachEquippedAccessories(group, a.equipped, { skinTextureUrl: typeof a.skin === 'string' ? a.skin : undefined })
         applyProportions(group, a.proportions ?? null)
       } else group = buildDefaultCharacter()
-      if (g !== e.crewGen || !entries.has(e.sid)) return
+      if (g !== e.crewGen || !e.tank) return
       e.tank.setCrew(group)
     } catch (err) {
       console.warn('[ffa] crew failed to load', err)
@@ -148,7 +133,7 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   // A roster entry's look: paint, Mk kits, weapons, stats (its relayed shots use them) and armour.
   function applyLook(e) {
     const s = e.state
-    const key = `${s.paint}|${s.tiers}|${s.loadout}|${s.maxHp}`
+    const key = `${s.paint}|${s.tiers}|${s.loadout}|${s.maxHp}|${s.country}`
     if (key === e.lookKey) return
     e.lookKey = key
     const t = e.tank
@@ -157,31 +142,50 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     if (s.maxHp > 0) stats.hp = s.maxHp
     t.setStats(stats)
     t.setLoadout(parseLoadout(s.loadout))
-    t.setLook({ tiers: tiersFor(levels), paint: PAINTS[s.paint] ?? PAINTS[DEFAULT_PAINT] })
+    t.setLook({ tiers: tiersFor(levels), paint: PAINTS[s.paint] ?? PAINTS[DEFAULT_PAINT], country: s.country || '' })
+  }
+
+  // Put the entry's tank where the roster says it is now (a fresh pose: no easing from an old one).
+  function place(e) {
+    const s = e.state
+    const sp = spawnFrom(s)
+    e.snaps.length = 0
+    e.last = poseKey(s)
+    _q.setFromAxisAngle(Y, sp.facing)
+    Object.assign(e.pose, { x: s.x, y: s.y + 0.7, z: s.z, qx: _q.x, qy: _q.y, qz: _q.z, qw: _q.w, turret: s.turret, gun: s.gun, speed: 0 })
+    e.tank.reset(sp)
+    e.tank.setRemote(e.pose)
+  }
+
+  // Draw (and make solid) an entry's tank / take it away again (FFA.maxShown nearest are drawn).
+  function show(e) {
+    const tank = takeTank()
+    e.tank = tank
+    tank.name = `ffa-${e.sid}`
+    tank.netSid = e.sid
+    tank.setActive(true)
+    tank.netDamage = netDamage
+    e.lookKey = ''
+    applyLook(e)
+    place(e)
+    loadCrew(e, e.state.avatar)
+  }
+  function hide(e) {
+    if (!e.tank) return
+    e.crewGen++
+    releaseTank(e.tank)
+    e.tank = null
   }
 
   function add(s, sid) {
     if (!room) return
     if (sid === room.sessionId) {
       me = s
-      const sp = ffaSpawn(s.slot)
-      player.reset(sp)
-      return
+      return // update() spawns the player on its first `life`
     }
-    const tank = takeTank()
-    const sp = ffaSpawn(s.slot)
-    const e = { sid, state: s, tank, snaps: [], last: '', wasAlive: true, lookKey: '', crewKey: null, crewGen: 0, pose: { x: sp.x, y: 1.6, z: sp.z, qx: 0, qy: 0, qz: 0, qw: 1, turret: 0, gun: 0, speed: 0 } }
-    _q.setFromAxisAngle(new Vector3(0, 1, 0), sp.facing)
-    Object.assign(e.pose, { qx: _q.x, qy: _q.y, qz: _q.z, qw: _q.w })
-    tank.name = `ffa-${sid}`
-    tank.netSid = sid
-    tank.setActive(true)
-    tank.reset(sp)
-    tank.setRemote(e.pose)
-    tank.netDamage = netDamage
+    const e = { sid, state: s, tank: null, snaps: [], last: '', wasAlive: s.alive, life: s.life, lookKey: '', crewKey: null, crewGen: 0, pose: { x: 0, y: 1.6, z: 0, qx: 0, qy: 0, qz: 0, qw: 1, turret: 0, gun: 0, speed: 0 } }
     entries.set(sid, e)
-    applyLook(e)
-    loadCrew(e, s.avatar)
+    cullAt = 0 // decide at once whether it is drawn
     const name = s.username
     // Friend toasts (Boxity shows them only for the local user's friends): already here, or just joined.
     if (name) (performance.now() - attachedAt < 1500 ? playerInRoom : playerJoined)(name)
@@ -190,15 +194,26 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     const e = entries.get(sid)
     if (!e) return
     entries.delete(sid)
-    e.crewGen++
-    releaseTank(e)
-    if (spectating === e) spectating = null
+    hide(e)
+  }
+
+  // The nearest FFA.maxShown living tanks are drawn; a wreck stays until it respawns or moves out of the set.
+  function cull() {
+    const p = player.renderPosition
+    const list = []
+    for (const e of entries.values()) if (e.state.alive || e.tank) list.push([Math.hypot(e.state.x - p.x, e.state.z - p.z), e])
+    list.sort((a, b) => a[0] - b[0])
+    const keep = new Set(list.slice(0, FFA.maxShown).map((x) => x[1]))
+    for (const e of entries.values()) {
+      if (keep.has(e) && !e.tank && e.state.alive) show(e)
+      else if (!keep.has(e) && e.tank) hide(e)
+    }
   }
 
   // Pose snapshots (patches ~20 Hz) and the pose FFA.delayMs ago, eased between the two around it.
   function sample(e, now) {
     const s = e.state
-    const key = `${s.x},${s.y},${s.z},${s.qw},${s.qy},${s.qx},${s.turret},${s.gun},${s.speed}`
+    const key = poseKey(s)
     if (key === e.last) return
     e.last = key
     e.snaps.push({ t: now, x: s.x, y: s.y, z: s.z, q: new Quaternion(s.qx, s.qy, s.qz, s.qw), turret: s.turret, gun: s.gun, speed: s.speed })
@@ -250,19 +265,11 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   const tankOf = (sid) => (!sid ? null : sid === room?.sessionId ? player : entries.get(sid)?.tank ?? null)
   const nameOf = (sid) => (sid === room?.sessionId ? 'You' : entries.get(sid)?.state.username || 'Player')
 
-  function sendStats() {
-    const fp = firepower(player)
-    send('stats', { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power })
-  }
-
   // --- Room ------------------------------------------------------------------------------------------
   function attach(r, relay) {
     room = r
-    relayRoomId = relay
     attachedAt = performance.now()
     setFfaInvite(r, relay)
-    phase = 'lobby'
-    state.phase = 'lobby'
     try {
       const $ = getStateCallbacks(r)
       $(r.state).players.onAdd((s, sid) => add(s, sid))
@@ -271,24 +278,22 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
       console.warn('[ffa] roster unavailable', err)
     }
     r.onMessage('fire', remoteFire)
-    r.onMessage('results', showResults)
     r.onLeave(() => {
       if (room !== r) return
-      room = null
-      setFfaInvite(null)
-      if (leaving || phase === 'results') return
-      hud.message('DISCONNECTED', 'Lost the match server', 2, '#ff4a4a')
-      setTimeout(() => exitToHub(), 1500)
+      if (leaving) return
+      hud.message('DISCONNECTED', 'Lost the arena server', 2, '#ff4a4a')
+      summary()
     })
     // The look the others draw (a joinById from an invite carried none), and the numbers hits are bounded by.
-    send('look', { paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout } })
-    sendStats()
+    send('look', { paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout }, country: myCountry() })
+    const fp = firepower(player)
+    send('stats', { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power })
   }
 
   // Another player fired: their round flies here too (for show: the server counts their hits).
   function remoteFire(m) {
     const e = entries.get(m?.sid)
-    if (!e || !e.tank.alive || !WEAPONS[m.w] || phase === 'idle') return
+    if (!e?.tank || !e.tank.alive || !WEAPONS[m.w] || phase === 'idle') return
     const t = e.tank
     const spec = t.weaponSpec(m.w)
     if (!spec) return
@@ -308,241 +313,257 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     send('fire', { w: key, p: [r3(pos.x), r3(pos.y), r3(pos.z)], d: [r3(dir.x), r3(dir.y), r3(dir.z)], v: vel ? [r3(vel.x), r3(vel.y), r3(vel.z)] : null, lock: player.lockTarget?.netSid ?? '' })
   }
 
-  // --- Phases --------------------------------------------------------------------------------------
-  function onStart() {
-    phase = 'playing'
-    introShown = fightShown = false
+  // --- Life and death --------------------------------------------------------------------------------
+  // The server (re)spawned me: at its spawn point, full armour, protected for a moment.
+  function onSpawn() {
+    const first = myLife < 0
+    myLife = me.life
     weapons.clear()
-    death?.hide()
-    if (me) player.reset(ffaSpawn(me.slot))
-    for (const e of entries.values()) {
-      const sp = ffaSpawn(e.state.slot)
-      e.tank.reset(sp)
-      e.snaps.length = 0
-      e.last = `${e.state.x},${e.state.y},${e.state.z},${e.state.qw},${e.state.qy},${e.state.qx},${e.state.turret},${e.state.gun},${e.state.speed}` // the lobby pose is stale
-      _q.setFromAxisAngle(new Vector3(0, 1, 0), sp.facing)
-      Object.assign(e.pose, { x: sp.x, y: 1.6, z: sp.z, qx: _q.x, qy: _q.y, qz: _q.z, qw: _q.w, turret: 0, gun: 0, speed: 0 })
-      e.wasAlive = true
-    }
+    player.reset(spawnFrom(me))
     player.netDamage = netDamage
-    ui?.ffaPanel(null)
-    audio.chime(false)
-  }
-
-  function onEliminated() {
-    phase = 'spectating'
-    state.phase = 'lost'
-    const killer = me?.killedBy
-    player.die(tankOf(killer))
-    const place = me?.place || room?.state.aliveCount + 1
-    const sub = `#${place} of ${room?.state.started ?? '?'}${killer ? ` · by ${nameOf(killer)}` : ' · the zone got you'}`
-    hud.message('ELIMINATED', sub, 2.2, '#ff4a4a')
-    audio.defeat()
-    const shown = death?.show({ title: 'ELIMINATED', sub, label: 'Spectate', canRevive: false, onRespawn: () => spectate(0) })
-    if (!shown) setTimeout(() => phase === 'spectating' && !spectating && spectate(0), 2400)
-  }
-
-  // The camera follows a live tank (step: 0 = the current or first, 1 = the next one).
-  function spectate(step) {
-    if (phase !== 'spectating') return
-    const alive = [...entries.values()].filter((e) => e.state.alive && !e.state.gone)
-    if (!alive.length) return
-    const i = Math.max(0, alive.indexOf(spectating))
-    spectating = alive[(i + step) % alive.length]
-    setCameraTarget(spectating.tank)
-    ui?.ffaPanel({
-      title: 'Spectating',
-      line: spectating.state.username || 'Player',
-      buttons: [
-        { label: 'Next tank', onTap: () => spectate(1), primary: true },
-        { label: 'Leave', onTap: () => exitToHub() },
-      ],
-    })
-  }
-
-  // `results` { place, kills, players, winner }: pay, then the results screen waits.
-  function showResults(r) {
-    if (phase === 'results' || phase === 'idle') return
-    phase = 'results'
-    state.phase = 'results'
-    if (player.alive && me && !me.alive) player.die(tankOf(me.killedBy)) // a hidden tab missed its own death
-    death?.hide()
-    ui?.ffaPanel(null)
-    spectating = null
     setCameraTarget(player)
-    const place = Math.max(1, Number(r?.place) || 1)
-    const kills = Math.max(0, Number(r?.kills) || 0)
-    const players = Math.max(place, Number(r?.players) || place)
+    phase = 'playing'
+    state.phase = 'fight'
+    wantRespawn = false
+    death?.hide()
+    if (first) hud.message('FREE-FOR-ALL', 'Destroy tanks for Coins · respawn when destroyed', 2.2, '#ff8a5a')
+    else hud.message('BACK IN!', `Spawn shield ${FFA.safeTime} s`, 1.3, '#7dff8a')
+  }
+
+  function onDestroyed() {
+    phase = 'dead'
+    state.phase = 'lost'
+    streak = 0
+    visit.deaths++
+    const killer = me.killedBy
+    player.die(tankOf(killer))
+    const sub = killer ? `by ${nameOf(killer)}` : ''
+    hud.message('DESTROYED', sub, 2, '#ff4a4a')
+    audio.defeat()
+    wantRespawn = false
+    const g = gen
+    // The death screen's Respawn asks the server; outside Boxity it asks after FFA.respawnDelay s.
+    const shown = death?.show({ title: 'DESTROYED', sub, label: 'Respawn', canRevive: false, onRespawn: () => (wantRespawn = true) })
+    if (!shown) setTimeout(() => g === gen && phase === 'dead' && (wantRespawn = true), FFA.respawnDelay * 1000)
+  }
+
+  // I destroyed `e`: Coins on the spot, streak bonuses, a bonus for a much stronger tank, a Win every few kills.
+  function onMyKill(e) {
+    streak++
+    visit.kills++
+    visit.best = Math.max(visit.best, streak)
     const base = duelReward(profile.data.round)
-    const killCoins = kills ? profile.addCoins(base * FFA.pay.kill * kills) : 0
-    const placeCoins = profile.addCoins(base * (FFA.pay.place[place - 1] ?? FFA.pay.place[FFA.pay.place.length - 1]))
-    const wins = profile.ffaResult(place)
-    const won = place === 1
-    if (won) {
-      hud.message('LAST TANK STANDING!', '+1 Win', 2.4, '#ffd23f')
+    const killCoins = profile.addCoins(base * FFA.pay.kill)
+    let bonus = 0
+    const tags = []
+    if (e.state.power > player.power * FFA.pay.upset) {
+      bonus += base * FFA.pay.upsetBonus
+      tags.push('Giant slayer!')
+    }
+    const st = FFA.pay.streaks[streak]
+    if (st) {
+      bonus += base * st
+      tags.push(`${streak} kill streak!`)
+    }
+    const bonusCoins = bonus > 0 ? profile.addCoins(bonus) : 0
+    visit.killCoins += killCoins
+    visit.bonusCoins += bonusCoins
+    const p = e.tank?.renderPosition
+    hud.coinGain(killCoins + bonusCoins, p ? project(_v.set(p.x, p.y + 2.5, p.z)) : null)
+    if (tags.length) {
+      hud.message(tags.join(' · '), `+${bonusCoins} bonus`, 1.6, '#ffd23f')
       audio.chime(true)
     }
-    const total = killCoins + placeCoins
+    if (visit.kills % FFA.pay.winEvery === 0) {
+      const w = profile.ffaWin()
+      visit.wins += w
+      if (w) hud.message('+1 WIN', `${visit.kills} kills this visit`, 2, '#ffd23f')
+    }
+  }
+
+  // Leaving (or the server going away): the visit's summary on the results screen.
+  function summary() {
+    const v = visit
+    closeRoom()
+    phase = 'results'
+    state.phase = 'results'
+    death?.hide()
+    ui?.ffaPanel(null)
+    hud.setFfa(null)
+    if (player.alive) player.throttle = 0
+    const total = v.killCoins + v.bonusCoins
     hud.results({
-      won,
-      title: won ? 'WINNER!' : `#${place} OF ${players}`,
-      sub: won ? `Free-for-All · ${players} tanks` : `Free-for-All · won by ${r?.winner || 'nobody'}`,
+      won: v.kills > 0,
+      title: v.kills ? `${v.kills} TANK${v.kills === 1 ? '' : 'S'} DESTROYED` : 'FREE-FOR-ALL',
+      sub: `Free-for-All · destroyed ${v.deaths} time${v.deaths === 1 ? '' : 's'} · best streak ${v.best}`,
       rows: [
-        { label: 'Tanks destroyed', count: kills, coins: killCoins },
-        { label: `Place #${place} of ${players}`, count: null, coins: placeCoins },
+        { label: 'Tanks destroyed', count: v.kills, coins: v.killCoins },
+        { label: 'Streak & giant-slayer bonuses', count: null, coins: v.bonusCoins },
       ],
       total,
       ad: adsAvailable() && total > 0 ? { coins: total } : null,
-      winsGained: wins,
-      extra: 'Upgrade your tank and go again!',
+      winsGained: v.wins,
+      extra: `+1 Win every ${FFA.pay.winEvery} kills. Upgrade your tank and go again!`,
       go: 'Play again',
       next: 'Free-for-All',
     })
   }
 
+  // Leave the room and park every remote tank (the phase is the caller's).
+  function closeRoom() {
+    gen++
+    leaving = true
+    const r = room
+    room = null
+    if (r) {
+      try {
+        r.leave()
+      } catch {
+        // Already gone.
+      }
+      setFfaInvite(null)
+    }
+    for (const sid of [...entries.keys()]) remove(sid)
+    hits.clear()
+    me = null
+    myLife = -1
+    wantRespawn = false
+    player.netDamage = null
+    setCameraTarget(player)
+  }
+
+  function leave() {
+    if (phase === 'idle' || phase === 'results') return
+    if (phase === 'joining' || !visit) return exitToHub()
+    summary()
+  }
+
+  function panel() {
+    const n = (room?.state.players.size ?? 0) || 1
+    ui?.ffaPanel({ title: 'Free-for-All', line: `${n} tank${n === 1 ? '' : 's'} in the arena`, buttons: [{ label: 'Leave', onTap: () => leave() }] })
+  }
+
   // --- API ----------------------------------------------------------------------------------------
   const ffa = {
-    // main.js: the lobby/spectate panel and the way back to the Hub.
+    // main.js: the arena panel and the way back to the Hub.
     bind(o) {
       ui = o.ui
       exitToHub = o.exitToHub
     },
     get active() {
-      return phase !== 'idle'
+      return phase !== 'idle' && phase !== 'results'
     },
     get phase() {
       return phase
     },
     online: () => canPlayOnline(),
     localFire,
+    leave,
 
-    // Into a lobby (Launch Pad Play, or an invite's room).
+    // Into the arena (Launch Pad Play, Play again, or an invite's room).
     async start(pending = null) {
       ffa.stop()
       const g = ++gen
       leaving = false
       phase = 'joining'
-      state.phase = 'lobby'
-      player.reset(ffaSpawn(0))
-      player.netDamage = netDamage // nothing hurts anyone in the lobby
-      ui?.ffaPanel({ title: 'Free-for-All', line: 'Finding a match…', buttons: [{ label: 'Leave', onTap: () => exitToHub() }] })
+      state.phase = 'lost' // held still until the server spawns us
+      visit = { kills: 0, deaths: 0, best: 0, killCoins: 0, bonusCoins: 0, wins: 0 }
+      streak = 0
+      player.reset({ x: 0, z: FFA.spawnRing, facing: Math.PI })
+      ui?.ffaPanel({ title: 'Free-for-All', line: 'Entering the arena…', buttons: [{ label: 'Leave', onTap: () => exitToHub() }] })
       const fp = firepower(player)
-      const joined = pending ?? (await joinFfa({ band: ffaBand(player.power), stats: { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power } }))
+      const joined = pending ?? (await joinFfa({ stats: { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power } }))
       if (g !== gen) {
         joined?.room.leave()
         return
       }
       if (!joined) {
-        hud.message('NO MATCH SERVER', 'Free-for-All needs the game server', 2.2, '#ff4a4a')
+        hud.message('NO ARENA SERVER', 'Free-for-All needs the game server', 2.2, '#ff4a4a')
         setTimeout(() => g === gen && exitToHub(), 1800)
         return
       }
       attach(joined.room, joined.relayRoomId)
     },
-    // Back to the Hub: leave the room, park every remote tank.
+    // Back to the Hub (or another mode): leave the room, park every remote tank, no summary.
     stop() {
-      gen++
-      leaving = true
-      const r = room
-      room = null
-      if (r) {
-        try {
-          r.leave()
-        } catch {
-          // Already gone.
-        }
-        setFfaInvite(null)
-      }
-      for (const sid of [...entries.keys()]) remove(sid)
-      hits.clear()
-      me = null
-      spectating = null
+      closeRoom()
       phase = 'idle'
-      wall.visible = ring.visible = false
-      player.netDamage = null
-      setCameraTarget(player)
+      visit = null
       ui?.ffaPanel(null)
       hud.setFfa(null)
     },
-    // game.js onDeath for any tank while in a match.
+    // game.js onDeath for any tank while in the arena.
     onDeath(tank, attacker) {
-      if (tank === player) return
-      if (attacker === player) {
-        const e = entries.get(tank.netSid)
-        hud.message('DESTROYED!', e?.state.username || 'Player', 1.4, '#ff6b4a')
-        hud.hitMarker(true)
-        audio.hitConfirm(true)
-      }
-      if (spectating?.tank === tank) setTimeout(() => spectate(1), 1500)
+      if (tank === player || attacker !== player) return
+      const e = entries.get(tank.netSid)
+      hud.message('DESTROYED!', e?.state.username || 'Player', 1.4, '#ff6b4a')
+      hud.hitMarker(true)
+      audio.hitConfirm(true)
     },
 
     // Tanks the HUD tags (main.js).
     labelTanks() {
       const out = []
-      for (const e of entries.values()) if (e.tank.active) out.push(e.tank)
+      for (const e of entries.values()) if (e.tank?.active) out.push(e.tank)
       return out
     },
 
     // Per frame (game.update).
     update() {
-      if (!room) {
+      if (!room || !visit) {
         hud.setFfa(null)
         return
       }
-      const s = room.state
       const now = performance.now()
 
-      // Phase changes.
-      if (phase === 'lobby') {
-        const n = s.players.size
-        const line = s.phase === 'lobby' ? (s.countdown > 0 ? `${n}/${FFA.maxPlayers} players · starts in ${Math.ceil(s.countdown)} s` : `Waiting for players ${n}/${FFA.maxPlayers} (needs ${FFA.minPlayers})`) : 'Starting…'
-        ui?.ffaPanel({ title: `Free-for-All lobby · ${ffaBandText(player.power)}`, line, buttons: [{ label: 'Leave', onTap: () => exitToHub() }] })
-        if (s.phase === 'playing') onStart()
-      }
-      if (phase === 'playing' || phase === 'spectating') {
-        if (phase === 'playing') {
-          if (s.countdown > 0) {
-            state.phase = 'intro'
-            if (!introShown) {
-              introShown = true
-              hud.message('FREE-FOR-ALL', `${s.started} tanks · last tank standing`, Math.max(1, s.countdown), '#ff8a5a')
-            }
-          } else {
-            state.phase = 'fight'
-            if (!fightShown) {
-              fightShown = true
-              hud.message('FIGHT!', '', 1, '#ff5b4a')
-            }
-          }
+      // Me: spawn / respawn, armour and death come from the server.
+      if (me) {
+        if (me.alive && me.life !== myLife) onSpawn()
+        else if (phase === 'playing') {
+          if (player.alive) player.hp = Math.min(player.maxHp, me.hp)
+          if (player.alive && !me.alive) onDestroyed()
+        }
+        if (phase === 'dead' && wantRespawn && now - askAt > 500) {
+          askAt = now
+          send('respawn')
         }
       }
+      // Which tanks are drawn.
+      if (now - cullAt > 500) {
+        cullAt = now
+        cull()
+      }
 
-      // Other tanks: pose, look, crew, armour, deaths.
+      // Other tanks: deaths (my kills), respawns, pose, look, crew, armour.
       for (const e of entries.values()) {
+        const s = e.state
+        if (e.wasAlive && !s.alive) {
+          e.wasAlive = false
+          if (e.tank) {
+            e.tank.hp = 0
+            e.tank.die(tankOf(s.killedBy))
+          }
+          if (s.killedBy && s.killedBy === room.sessionId) onMyKill(e)
+        }
+        if (s.alive && s.life !== e.life) {
+          e.life = s.life
+          e.wasAlive = true
+          if (e.tank) place(e)
+          else cullAt = 0
+        }
+        const t = e.tank
+        if (!t) continue
         sample(e, now)
         interpolate(e, now)
         applyLook(e)
-        if (e.crewKey !== e.state.avatar) loadCrew(e, e.state.avatar)
-        const t = e.tank
-        t.title = e.state.username || 'Player'
-        t.power = e.state.power
-        if (t.alive) t.hp = e.state.hp
-        if (e.wasAlive && !e.state.alive && phase !== 'lobby') {
-          e.wasAlive = false
-          t.hp = 0
-          t.die(tankOf(e.state.killedBy))
-          if (e.state.killedBy !== room.sessionId) hud.message(`${t.title} is out`, `${s.aliveCount} left`, 1.2, '#ffb36b')
-        }
-      }
-
-      // My armour and death come from the server.
-      if (me && phase !== 'lobby') {
-        if (player.alive) player.hp = Math.min(player.maxHp, me.hp)
-        if (player.alive && !me.alive && phase === 'playing') onEliminated()
+        if (e.crewKey !== s.avatar) loadCrew(e, s.avatar)
+        t.title = s.username || 'Player'
+        t.power = s.power
+        if (t.alive) t.hp = s.hp
       }
 
       // My pose (the others draw it) and my hits.
-      if (player.alive && (phase === 'lobby' || phase === 'playing') && now - lastPoseAt >= 1000 / FFA.poseHz) {
+      if (player.alive && phase === 'playing' && now - lastPoseAt >= 1000 / FFA.poseHz) {
         const R = player.model.root
         const msg = { x: r2(R.position.x), y: r2(R.position.y), z: r2(R.position.z), qx: r3(R.quaternion.x), qy: r3(R.quaternion.y), qz: r3(R.quaternion.z), qw: r3(R.quaternion.w), turret: r3(player.turretYaw), gun: r3(player.gunElev), speed: r2(player.speed) }
         const key = JSON.stringify(msg)
@@ -558,29 +579,23 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
         hits.clear()
       }
 
-      // The zone and the strip.
-      const inMatch = s.phase === 'playing' || (s.phase === 'results' && phase === 'results')
-      wall.visible = ring.visible = inMatch && s.zoneR < 99
-      if (wall.visible) {
-        wall.position.set(s.zoneX, 10, s.zoneZ)
-        wall.scale.set(Math.max(0.01, s.zoneR), 40, Math.max(0.01, s.zoneR))
-        ring.position.set(s.zoneToX, 0.08, s.zoneToZ)
-        ring.scale.setScalar(Math.max(0.01, s.zoneToR))
-        ring.visible = s.zoneToR < s.zoneR - 0.5
+      // The panel and the strip: tanks here, my rank by kills, the leader.
+      panel()
+      let leader = null
+      let ahead = 0
+      const mine = me?.kills ?? 0
+      for (const s of room.state.players.values()) {
+        if (s !== me && s.kills > mine) ahead++
+        if (!leader || s.kills > leader.kills) leader = s
       }
-      if (s.phase === 'playing' && phase !== 'results') {
-        const p = player.renderPosition
-        const outside = player.alive && Math.hypot(p.x - s.zoneX, p.z - s.zoneZ) > s.zoneR
-        const last = s.zoneStep >= 0 && s.zoneToR <= 0.01
-        const zone = s.zoneShrinkIn > 0 ? `Zone shrinks in ${Math.ceil(s.zoneShrinkIn)}` : last && s.zoneR <= 0.5 ? 'Zone closed' : 'Zone shrinking!'
-        hud.setFfa({ alive: s.aliveCount, total: s.started, zone, urgent: s.zoneShrinkIn <= 0 || s.zoneShrinkIn < 5, kills: me?.kills ?? 0, outside })
-      } else hud.setFfa(null)
-
-      // Keep the spectate camera on a live tank.
-      if (phase === 'spectating' && spectating && (!spectating.state.alive || !entries.has(spectating.sid))) {
-        // onDeath moves it on after a moment; a tank that left moves it at once.
-        if (!entries.has(spectating.sid)) spectate(0)
-      }
+      hud.setFfa({
+        players: room.state.players.size,
+        rank: ahead + 1,
+        kills: mine,
+        streak,
+        leader: leader && leader.kills > 0 ? { name: leader === me ? 'You' : leader.username || 'Player', kills: leader.kills } : null,
+        safe: !!me?.safe && phase === 'playing',
+      })
     },
   }
   return ffa

@@ -236,14 +236,12 @@ export function createProfile() {
       changed()
       return { firstClear, newBest: stars > had }
     },
-    // A Free-for-All finished in `place` (1 = last tank standing): 1st pays FFA.pay.winWins Wins
-    // (the Coins are paid through addCoins). Returns the Wins added.
-    ffaResult(place) {
-      const wins = place === 1 ? FFA.pay.winWins : 0
-      if (wins) {
-        data.wins += wins
-        changed()
-      }
+    // Free-for-All: every FFA.pay.winEvery kills in one visit pay FFA.pay.winWins Wins (ffa.js; the
+    // Coins are paid through addCoins). Returns the Wins added.
+    ffaWin() {
+      const wins = FFA.pay.winWins
+      data.wins += wins
+      changed()
       return wins
     },
     winDuel(level) {

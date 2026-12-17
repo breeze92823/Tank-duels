@@ -1,5 +1,10 @@
 # Free-for-All: last tank standing, real players, solid tanks
 
+> **Replaced (2026-12-17):** Free-for-All is now a drop-in respawn deathmatch, one arena per Hub room
+> (no lobby, matchmaking, Power bands, zone or placings). The current design is in CLAUDE.md (Free-for-All)
+> and the backend CLAUDE.md. This plan is kept for the history of the authority / hit-budget decisions,
+> which still hold.
+
 ## Context
 The Launch Pad shows Free-for-All as "Coming soon". The user wants it built as real multiplayer where
 tanks cannot drive through each other. Decisions made with the user:

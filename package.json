@@ -12,6 +12,8 @@
   "dependencies": {
     "@colyseus/sdk": "^0.18.6",
     "@dimforge/rapier3d-compat": "^0.14.0",
+    "countries-and-timezones": "^3.11.0",
+    "flag-icons": "^7.9.0",
     "three": "^0.171.0"
   },
   "devDependencies": {

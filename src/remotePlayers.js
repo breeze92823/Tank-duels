@@ -7,7 +7,7 @@
 import { Quaternion, Vector3 } from 'three'
 import { DEFAULT_LOADOUT, DEFAULT_PAINT, HUB_PRESENCE, PAINTS, TANK, WEAPONS } from './config.js'
 import { buildTankModel } from './tankModel.js'
-import { applyTiers, setPaint } from './tankKits.js'
+import { applyTiers, setCountry, setPaint } from './tankKits.js'
 import { tiersFor } from './loadout.js'
 import { loadBaseCharacter } from './avatar/character.js'
 import { applyProportions, attachEquippedAccessories } from './avatar/loader.js'
@@ -78,7 +78,7 @@ export function createRemotePlayers({ scene, project, graphics }) {
     model.launcher.visible = false
     model.flash.visible = false
     scene.add(model.root)
-    return { model, tierKey: '', paint: '', trackDist: 0 }
+    return { model, tierKey: '', paint: '', country: '', trackDist: 0 }
   }
   function releaseVisual(e) {
     const v = e.visual
@@ -209,6 +209,11 @@ export function createRemotePlayers({ scene, project, graphics }) {
     if (v.paint !== paintId) {
       setPaint(v.model, PAINTS[paintId])
       v.paint = paintId
+    }
+    const country = s.country || '' // their national flag ('' or an old server: the paint's pennant)
+    if (v.country !== country) {
+      setCountry(v.model, country)
+      v.country = country
     }
     const key = `${s.tiers}|${s.loadout}`
     if (v.tierKey !== key) {

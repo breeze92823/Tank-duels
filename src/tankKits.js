@@ -14,6 +14,7 @@ import { BoxGeometry, ConeGeometry, CylinderGeometry, MeshStandardMaterial, Mesh
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js'
 import { DEFAULT_LOADOUT, TIER_LOOK, UPGRADES, WEAPONS } from './config.js'
 import { paintFlag, tex } from './gameTextures.js'
+import { countryFlagCanvas, normCountry } from './country.js'
 
 const LINES = Object.keys(UPGRADES.lines)
 const MAX_TIER = UPGRADES.tierNames.length - 1
@@ -473,11 +474,41 @@ export function setPaint(model, paint) {
     model.baseColors[i].set(colors[i])
     m.color.set(colors[i])
   })
-  const key = paint.flag.join(',')
-  if (model.flagKey !== key) {
+  model.paintFlag = paint.flag
+  refreshFlag(model)
+}
+
+// The player's country (ISO alpha-2, lower case, country.js) flies on the antenna instead of the
+// paint's pennant; '' = back to the pennant. The flag SVG loads async: the pennant stays meanwhile
+// and if it fails.
+export function setCountry(model, code) {
+  model.country = normCountry(code)
+  refreshFlag(model)
+}
+
+function swapFlagMap(model, canvas) {
+  const old = model.flagMat.map
+  model.flagMat.map = tex(canvas)
+  old?.dispose()
+}
+
+function refreshFlag(model) {
+  const pennant = model.paintFlag ? model.paintFlag.join(',') : ''
+  const key = model.country ? `cc:${model.country}` : pennant
+  if (!key || model.flagKey === key) return
+  if (!model.country) {
     model.flagKey = key
-    const old = model.flagMat.map
-    model.flagMat.map = tex(paintFlag(...paint.flag))
-    old?.dispose()
+    swapFlagMap(model, paintFlag(...model.paintFlag))
+    return
   }
+  model.flagKey = key
+  countryFlagCanvas(model.country).then(
+    (canvas) => model.flagKey === key && swapFlagMap(model, canvas),
+    (err) => {
+      console.warn('[flag] country flag failed to load', err)
+      if (model.flagKey !== key) return
+      model.flagKey = pennant
+      if (model.paintFlag) swapFlagMap(model, paintFlag(...model.paintFlag))
+    },
+  )
 }

@@ -472,23 +472,29 @@ body.in-hub .touch-btn.zoom {
   font-weight: 600;
 }
 
-/* --- Free-for-All panel (lobby / spectating; bottom centre, between the touch clusters) ------------ */
+/* --- Free-for-All panel (the arena: one compact row, shown the whole time you fight; bottom centre,
+   between the touch clusters) ------------------------------------------------------------------------ */
 .hub-ffa {
   position: absolute;
   left: 50%;
-  bottom: calc(var(--safe-b) + clamp(100px, 17vh, 150px)); /* above the weapon hotbar and armour bar */
+  bottom: calc(var(--safe-b) + clamp(118px, 19vh, 170px)); /* above the weapon hotbar, armour bar and hints */
   transform: translateX(-50%);
-  width: min(360px, 46vw);
+  width: max-content; /* left: 50% would otherwise squeeze it to half the screen */
+  max-width: min(420px, 60vw);
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
   align-items: center;
-  gap: 4px;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(28, 30, 38, 0.82);
+  gap: 4px 10px;
+  padding: 5px 6px 5px 14px;
+  border-radius: 14px;
+  background: rgba(28, 30, 38, 0.72);
   border: 2px solid #ff8a5a;
   text-align: center;
 }
+.hub-ffa .btns { width: auto; margin: 0; }
+.hub-ffa .btns button { flex: none; padding: 0 16px; }
 .hub-ffa.hidden {
   display: none;
 }
@@ -504,8 +510,6 @@ body.in-hub .touch-btn.zoom {
 .hub-ffa .btns {
   display: flex;
   gap: 8px;
-  width: 100%;
-  margin-top: 4px;
 }
 .hub-ffa button {
   flex: 1;
@@ -520,14 +524,14 @@ body.in-hub .touch-btn.zoom {
   background: linear-gradient(#ffe25a, #f4b000);
   color: #3a2600;
 }
-/* Portrait phones: wider, above the joystick and the fire button. */
+/* Portrait phones: above the joystick and the fire button; the title goes (the strip says it). */
 @media (orientation: portrait) and (max-width: 640px) {
-  .hub-ffa { width: min(300px, 64vw); bottom: calc(var(--safe-b) + 36vh); }
+  .hub-ffa { max-width: 72vw; bottom: calc(var(--safe-b) + 36vh); }
+  .hub-ffa .title { display: none; }
 }
-/* Short landscape phones: one row. */
+/* Short landscape phones: smaller. */
 @media (max-height: 430px) {
-  .hub-ffa { flex-direction: row; flex-wrap: wrap; justify-content: center; width: min(420px, 52vw); padding: 6px 8px; }
-  .hub-ffa .btns { width: auto; margin: 0; }
+  .hub-ffa { max-width: 52vw; padding: 3px 4px 3px 10px; }
 }
 .hub-modal .play:disabled {
   background: rgba(255, 255, 255, 0.15);

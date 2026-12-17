@@ -26,7 +26,7 @@ import { WEAPON_KEYS, baseStats } from './loadout.js'
 import { HITBOX_GROUPS, RAPIER, TANK_GROUPS, bindMesh, groundHeight, raycast, unbindMesh, world } from './physics.js'
 import { DamageModel } from './damage.js'
 import { buildTankModel } from './tankModel.js'
-import { applyTiers, setPaint } from './tankKits.js'
+import { applyTiers, setCountry, setPaint } from './tankKits.js'
 import { PlayerRig, PoseBuffer } from './avatar/rig.js'
 
 export const tanks = []
@@ -257,9 +257,11 @@ export class Tank {
   }
 
   // Upgrade kits ({ armour, engine, tracks, cannon, napalm } Mk tiers, 0 = Mk I) and/or a
-  // paint scheme (config PAINTS entry). Either may be left out.
-  setLook({ tiers, paint } = {}) {
+  // paint scheme (config PAINTS entry) and/or the country whose flag flies on the antenna
+  // (ISO alpha-2, '' = the paint's pennant). Any may be left out.
+  setLook({ tiers, paint, country } = {}) {
     if (paint) setPaint(this.model, paint)
+    if (country !== undefined) setCountry(this.model, country)
     if (tiers) this.tiers = applyTiers(this.model, tiers, this.loadout)
   }
 

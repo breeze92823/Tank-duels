@@ -272,11 +272,12 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue, onAd } =
   // Bot Hunt strip (game.js setHunt): stage, wave, enemies left, the par clock, the revive.
   const huntEl = el('div', 'huntboard hidden', `<span class="stg outlined"></span><span class="wv outlined"></span><span class="left outlined"></span><span class="clk outlined"></span><span class="rev" title="Revive">♥</span>`)
   root.appendChild(huntEl)
-  // Free-for-All strip (ffa.js setFfa): tanks left, the zone clock, your kills; and the zone warning.
-  const ffaEl = el('div', 'huntboard ffaboard hidden', `<span class="stg outlined">FREE-FOR-ALL</span><span class="left outlined"></span><span class="wv outlined"></span><span class="kl outlined"></span>`)
+  // Free-for-All strip (ffa.js setFfa): tanks in the arena, your rank by kills, your kills and streak,
+  // the leader; and the spawn-shield note.
+  const ffaEl = el('div', 'huntboard ffaboard hidden', `<span class="stg outlined">FREE-FOR-ALL</span><span class="left outlined"></span><span class="wv outlined"></span><span class="kl outlined"></span><span class="lead outlined"></span>`)
   root.appendChild(ffaEl)
-  const zoneWarn = el('div', 'zonewarn hidden outlined', 'OUTSIDE THE ZONE')
-  root.appendChild(zoneWarn)
+  const safeNote = el('div', 'safenote hidden outlined', 'SPAWN SHIELD')
+  root.appendChild(safeNote)
   // Boss health bar (game.js bossBar): under the scoreboard.
   const bossEl = el('div', 'bossbar hidden', `<div class="bname outlined"></div><div class="track"><div class="fill"></div><div class="shield"></div></div>`)
   root.appendChild(bossEl)
@@ -744,22 +745,26 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue, onAd } =
       set('hRev', h.revive, (v) => huntEl.querySelector('.rev').classList.toggle('used', !v))
     },
 
-    // Free-for-All: { alive, total, zone (text), urgent, kills, outside } | null
+    // Free-for-All: { players, rank, kills, streak, leader: { name, kills } | null, safe } | null
     setFfa(f) {
       set('fOn', !!f, (v) => {
         ffaEl.classList.toggle('hidden', !v)
         placeTutor()
       })
-      set('fOut', !!f?.outside, (v) => zoneWarn.classList.toggle('hidden', !v))
+      set('fSafe', !!f?.safe, (v) => safeNote.classList.toggle('hidden', !v))
       if (!f) return
-      set('fLeft', `${f.alive}/${f.total}`, (v) => (ffaEl.querySelector('.left').textContent = `${v} left`))
-      set('fZone', `${f.zone}|${f.urgent}`, () => {
-        const z = ffaEl.querySelector('.wv')
-        z.textContent = f.zone
-        z.classList.toggle('urgent', !!f.urgent)
+      const text = (cls, s) => {
+        ffaEl.querySelector(cls).textContent = s
         placeBoard() // its width follows the text
+      }
+      set('fPlayers', f.players, (v) => text('.left', `${v} tank${v === 1 ? '' : 's'}`))
+      set('fRank', f.rank, (v) => text('.wv', `#${v}`))
+      set('fKills', `${f.kills}|${f.streak}`, () => text('.kl', f.streak >= 2 ? `☠ ${f.kills} · 🔥${f.streak}` : `☠ ${f.kills}`))
+      set('fLead', f.leader ? `${f.leader.name}|${f.leader.kills}` : '', (v) => {
+        const lead = ffaEl.querySelector('.lead')
+        lead.classList.toggle('hidden', !v)
+        text('.lead', v ? `👑 ${f.leader.name} ${f.leader.kills}` : '')
       })
-      set('fKills', f.kills, (v) => (ffaEl.querySelector('.kl').textContent = `☠ ${v}`))
     },
 
     // { name, hp, max, shield, phases: [fractions], raging } | null

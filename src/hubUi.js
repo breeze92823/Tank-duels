@@ -4,6 +4,7 @@
 // prompt only touches the DOM when its zone changes.
 import './hubUi.css'
 import { formatCoins, keycap } from './hud.js'
+import { FFA } from './config.js'
 
 function el(tag, cls, html = '') {
   const e = document.createElement(tag)
@@ -23,7 +24,7 @@ function onTap(e, fn) {
 const MODES = [
   { id: 'duel', name: 'Duel', icon: '⚔️', live: true, unit: 'Duel' },
   { id: 'botHunt', name: 'Bot Hunt', icon: '🤖', live: true, unit: 'Stage' },
-  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: true, blurb: 'Last tank standing · 2-8 players' },
+  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: true, blurb: 'Drop in any time · respawn when destroyed' },
 ]
 
 export function createHubUi({ onInteract, onLeaderboard } = {}) {
@@ -51,7 +52,7 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
     else if (e.code === 'Backspace') pickerHandlers?.onClose()
   })
 
-  // --- Free-for-All panel (lobby / spectating; ffaPanel) -----------------------------------------
+  // --- Free-for-All panel (the arena: tanks in it + Leave; ffaPanel) ----------------------------
   const ffaEl = el('div', 'hub-ffa hidden', `<div class="title outlined"></div><div class="line outlined"></div><div class="btns"></div>`)
   root.appendChild(ffaEl)
   ffaEl.addEventListener('pointerdown', (e) => e.stopPropagation())
@@ -158,11 +159,11 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
         const card = el('div', `mode${m.live ? '' : ' locked'}`)
         const mi = info.modes?.[m.id]
         if (m.id === 'ffa' && mi) {
-          // Free-for-All: no levels; matched with players of your Power band. Needs the game server.
+          // Free-for-All: no levels; this Hub room's arena, whoever is in it. Needs the game server.
           card.innerHTML = `<div class="icon">${m.icon}</div><div class="name outlined">${m.name}</div><div class="blurb">${m.blurb}</div><div class="power even"><span class="you"></span><span class="foe"></span></div><div class="reward"></div><button class="play tap" type="button"></button>`
           card.querySelector('.you').textContent = `You ⚡${formatCoins(info.yourPower)}`
-          card.querySelector('.foe').textContent = `vs ${mi.bandText}`
-          card.querySelector('.reward').innerHTML = `1st pays <b>${formatCoins(mi.reward)}</b> coins + <b>1 Win</b> · kills pay too`
+          card.querySelector('.foe').textContent = mi.players ? `${mi.players} in the arena` : 'Arena empty: be first!'
+          card.querySelector('.reward').innerHTML = `<b>${formatCoins(mi.killReward)}</b> coins per kill · <b>+1 Win</b> every ${FFA.pay.winEvery} kills`
           const play = card.querySelector('.play')
           play.textContent = mi.online ? 'Play' : 'Offline'
           play.disabled = !mi.online
@@ -211,7 +212,7 @@ export function createHubUi({ onInteract, onLeaderboard } = {}) {
       picker.classList.add('hidden')
       pickerHandlers = null
     },
-    // Free-for-All panel (lobby, spectating): { title, line, buttons: [{ label, onTap(viaPointer), primary }] }
+    // Free-for-All panel (the arena): { title, line, buttons: [{ label, onTap(viaPointer), primary }] }
     // or null. Not modal: the tank can still drive round the arena while it waits.
     ffaPanel(p) {
       ffaEl.classList.toggle('hidden', !p)

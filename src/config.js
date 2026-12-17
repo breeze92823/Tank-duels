@@ -1156,23 +1156,22 @@ export const HUB_PRESENCE = {
   labelRange: 60, // m: name tags hide beyond this
 }
 
-// --- Free-for-All (ffa.js; the server's constants.ts FFA owns the match rules) ---------------------
-// Last tank standing, 2-8 real players in the arena, a shrinking safe zone. The server owns armour,
-// deaths, the zone and the placings; this client simulates only its own tank, reports its hits and
-// draws the others as solid kinematic tanks from their poses.
+// --- Free-for-All (ffa.js; the server's constants.ts FFA owns the rules) ---------------------------
+// A drop-in respawn deathmatch in the arena: one arena per Hub room, join and leave whenever. The server
+// owns armour, deaths, kills, spawn points and spawn protection; this client simulates only its own tank,
+// reports its hits and draws the others as solid kinematic tanks from their poses.
 export const FFA = {
-  maxPlayers: 8, // = server FFA.maxPlayers
-  minPlayers: 2,
-  spawnRing: 46, // = server FFA.spawnRing: slot i at angle (i + 0.5) / maxPlayers turns, facing the centre
-  // Power bands for matchmaking (only players of one band meet): band = how many of these your Power reaches.
-  bands: [1500, 2500, 4000, 7000, 12000], // 6 bands = server FFA.bands
-  poseHz: 15, // own pose sent per second in a match (the Hub sends 10)
+  spawnRing: 46, // = server FFA.spawnRing (where you wait until the server spawns you)
+  respawnDelay: 3, // s = server FFA.respawnMs / 1000 (outside Boxity the respawn is asked for after this)
+  safeTime: 2, // s = server FFA.safeMs / 1000: spawn protection (ends early when you land a hit)
+  maxShown: 10, // nearest other tanks drawn (and solid) at once; each costs ~47 draw calls
+  poseHz: 15, // own pose sent per second in the arena (the Hub sends 10)
   delayMs: 120, // other tanks are drawn this far in the past, eased between received poses
   hitFlushMs: 100, // hits on one tank are summed and sent at most this often
-  // Pay, as shares of duelReward(your top duel level): per kill, and by place (1st, 2nd, ...; the last
-  // entry for every place below). 1st also pays +winWins Wins.
-  pay: { kill: 0.3, place: [1.5, 0.7, 0.5, 0.35, 0.25], winWins: 1 },
-  zoneColor: '#ff4a3a',
+  // Pay (Coins and Wins only), as shares of duelReward(your top duel level), paid on the spot: `kill` per
+  // tank destroyed; `streaks[n]` extra at the n-th kill without dying; `upsetBonus` extra for a tank with
+  // over `upset` x your Power; +winWins Win every `winEvery` kills in one visit.
+  pay: { kill: 0.3, streaks: { 3: 0.5, 5: 1, 10: 2 }, upset: 1.25, upsetBonus: 0.3, winEvery: 10, winWins: 1 },
   // Support items whose active part would change armour on this client only (the server owns it):
   // not usable in a match.
   blockedSupport: ['repair', 'shield'],

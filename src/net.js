@@ -14,7 +14,7 @@ export const net = {
   hydrated: false, // the server answered with progress / noProgress: saving is allowed
   videoProgress: {}, // item id -> videos watched (server-owned)
   leaderboard: { boards: { wins: [], best: [] }, ranks: { wins: null, best: null } },
-  pendingFfa: null, // { room, relayRoomId }: a Free-for-All lobby the page was opened into (invite)
+  pendingFfa: null, // { room, relayRoomId }: a Free-for-All arena the page was opened into (invite)
 }
 
 const boardListeners = new Set()
@@ -156,12 +156,13 @@ let lastPoseKey = ''
 let lastPoseAt = 0
 const r2 = (n) => Math.round(n * 100) / 100
 const r3 = (n) => Math.round(n * 1000) / 1000
-// pose: { x, y, z, qx, qy, qz, qw, turret, gun, speed, area: 'hub' | '' }; throttled, repeats skipped.
+// pose: { x, y, z, qx, qy, qz, qw, turret, gun, speed, area: 'hub' | 'ffa' | '' } ('ffa' = in this Hub
+// room's Free-for-All arena: no position, the Launch Pad only counts them); throttled, repeats skipped.
 export function sendPose(pose, hz) {
   if (!net.connected) return
   const now = performance.now()
   if (now - lastPoseAt < 1000 / hz) return
-  const msg = pose.area === 'hub' ? { x: r2(pose.x), y: r2(pose.y), z: r2(pose.z), qx: r3(pose.qx), qy: r3(pose.qy), qz: r3(pose.qz), qw: r3(pose.qw), turret: r3(pose.turret), gun: r3(pose.gun), speed: r2(pose.speed), area: 'hub' } : { area: '' }
+  const msg = pose.area === 'hub' ? { x: r2(pose.x), y: r2(pose.y), z: r2(pose.z), qx: r3(pose.qx), qy: r3(pose.qy), qz: r3(pose.qz), qw: r3(pose.qw), turret: r3(pose.turret), gun: r3(pose.gun), speed: r2(pose.speed), area: 'hub' } : { area: pose.area === 'ffa' ? 'ffa' : '' }
   const key = JSON.stringify(msg)
   if (key === lastPoseKey) return
   lastPoseAt = now
@@ -220,7 +221,7 @@ async function connect() {
     if (where) {
       try {
         const room = await new Client(where.endpoint).joinById(where.roomId, { ...id, ...joinPresence() })
-        // An invite into a Free-for-All lobby: ffa.js takes that room over (main.js); the world room
+        // An invite into a Free-for-All arena: ffa.js takes that room over (main.js); the world room
         // (the save) is still joined by matchmaking below.
         if (room.name !== 'ffa') return void attach(room, where.relayRoomId)
         net.pendingFfa = { room, relayRoomId: where.relayRoomId }
@@ -242,26 +243,36 @@ async function connect() {
 // --- Free-for-All (ffa.js) ---------------------------------------------------------------------
 export const canPlayOnline = () => canConnect()
 
-// Joins (or creates) a Free-for-All lobby of this Power band, beside the world room (which keeps the
-// save). Resolves { room, relayRoomId } or null when the server can't be reached; never rejects.
+// Joins this Hub room's Free-for-All arena (created by the first one in), beside the world room (which
+// keeps the save). Resolves { room, relayRoomId } or null when the server can't be reached; never rejects.
 export async function joinFfa(options) {
   if (!canConnect()) return null
   try {
     const id = identity()
     const { endpoint, relayRoomId } = NET.serverUrl ? { endpoint: NET.serverUrl, relayRoomId: '' } : await resolveServerEndpoint(id.userId)
-    const room = await new Client(endpoint).joinOrCreate('ffa', { ...id, ...joinPresence(), ...options })
+    const room = await new Client(endpoint).joinOrCreate('ffa', { ...id, ...joinPresence(), hub: net.room?.roomId ?? '', ...options })
     return { room, relayRoomId }
   } catch (err) {
     console.warn('[net] could not join a Free-for-All', err?.message ?? err)
     return null
   }
 }
+// How many others in this Hub room are in its Free-for-All arena now (their world-room pose area is 'ffa').
+export function ffaCount() {
+  let n = 0
+  try {
+    net.room?.state?.players?.forEach((p, sid) => sid !== net.room.sessionId && p.area === 'ffa' && n++)
+  } catch {
+    // No roster yet.
+  }
+  return n
+}
 // Boxity invites point at the Free-for-All room while one is being played (id '' = back to the world room).
 export function setFfaInvite(room, relayRoomId = '') {
   ffaInviteId = room ? (relayRoomId ? `${relayRoomId}~${room.roomId}` : room.roomId) : ''
   updateRoom(ffaInviteId || worldInviteId)
 }
-// An invite opened the page in a Free-for-All lobby (see connect): the room, once, for ffa.js.
+// An invite opened the page in a Free-for-All arena (see connect): the room, once, for ffa.js.
 export function takePendingFfa() {
   const p = net.pendingFfa
   net.pendingFfa = null

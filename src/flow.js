@@ -5,12 +5,13 @@
 //   boot camp --done--> Hub --Launch Pad: Duel--> duel ... results --Hub--> Hub
 //                                                         \--Next/Retry--> next duel
 //                       Hub --Test Range booth--> Test Range --Exit--> Hub (on that booth's pad)
-//                       Hub --Launch Pad: Free-for-All--> lobby (arena) -> match -> results --Hub / Play again
+//                       Hub --Launch Pad: Free-for-All--> the arena (fight, respawn ...) --Leave--> summary --Hub / Play again
 import { duelLineup, fmtLineup, huntStage, isBossLevel, teamPower } from './loadout.js'
 import { BOSS, HUNT } from './config.js'
 import { duelReward, huntReward } from './economy.js'
 import { isTouchUi } from './touch.js'
-import { ffaBandText, ffaWinReward } from './ffa.js'
+import { ffaKillReward } from './ffa.js'
+import { ffaCount } from './net.js'
 
 // shop: the stall shop (shop.js); onStallOpen(zone, viaPointer) opens it.
 // range: the Test Range (range.js); onRangeEnter / onRangeExit set up and undo its panel and Try.
@@ -93,7 +94,7 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
       })
     },
 
-    // Free-for-All: a lobby in the arena (pending: a room an invite already joined).
+    // Free-for-All: straight into this Hub room's arena (pending: a room an invite already joined).
     startFfa(pending = null) {
       return move(() => {
         ui.closeModes()
@@ -138,7 +139,7 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
                   return { enemies: `${h.count} tanks in ${h.waves.length} waves`, boss: h.boss, enemyPower: h.power, reward: huntReward(S), stars: game.profile?.data.hunt.stars[S] ?? 0 }
                 },
               },
-              ffa: { online: game.ffa.online(), bandText: ffaBandText(player.power), reward: ffaWinReward(game.nextLevel) },
+              ffa: { online: game.ffa.online(), players: ffaCount(), killReward: ffaKillReward(game.nextLevel) },
             },
           },
           {

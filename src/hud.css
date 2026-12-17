@@ -987,32 +987,33 @@
 .huntboard .rev { color: #ff4a6a; text-shadow: 0 0 8px rgba(255, 74, 106, 0.7); }
 .huntboard .rev.used { color: #555; text-shadow: none; }
 
-/* Free-for-All strip (same box as the hunt strip) and the zone warning. */
+/* Free-for-All strip (same box as the hunt strip) and the spawn-shield note. */
 .ffaboard .stg { color: #ff8a5a; }
 .ffaboard .left { color: #fff; }
 .ffaboard .wv { color: #ffd23f; }
-.ffaboard .wv.urgent { color: #ff5a4a; }
 .ffaboard .kl { color: #ff8a6a; }
-.zonewarn {
+.ffaboard .lead { color: #ffe9a8; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.ffaboard .lead.hidden { display: none; }
+.safenote {
   position: absolute;
   left: 50%;
   top: 30%;
   transform: translateX(-50%);
-  color: #ff4a3a;
+  color: #7dff8a;
   font-weight: 700;
-  font-size: clamp(20px, 5vmin, 44px);
+  font-size: clamp(16px, 3.4vmin, 30px);
   letter-spacing: 0.06em;
   white-space: nowrap;
   pointer-events: none;
-  animation: zonewarn 0.9s ease-in-out infinite alternate;
+  animation: safenote 0.7s ease-in-out infinite alternate;
 }
-.zonewarn.hidden { display: none; }
-@keyframes zonewarn {
-  from { opacity: 0.55; }
+.safenote.hidden { display: none; }
+@keyframes safenote {
+  from { opacity: 0.45; }
   to { opacity: 1; }
 }
 @media (max-width: 640px), (max-height: 430px) {
-  .ffaboard .stg { display: none; } /* phones: tanks left, zone and kills only (fits beside Boxity's toolbar) */
+  .ffaboard .stg, .ffaboard .lead { display: none; } /* phones: tanks, rank and kills only (fits beside Boxity's toolbar) */
   .ffaboard { gap: 10px; padding: 5px 12px; font-size: clamp(14px, 2.6vmin, 20px); }
 }
 
