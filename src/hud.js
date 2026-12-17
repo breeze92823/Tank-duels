@@ -1,0 +1,652 @@
+// DOM HUD. Built once; update() only touches the DOM when a value changed.
+import './hud.css'
+
+const ICON = {
+  coin: `<svg viewBox="0 0 40 40"><circle cx="20" cy="21" r="16" fill="#c98a12"/><circle cx="20" cy="19" r="16" fill="#ffd23f" stroke="#7a5200" stroke-width="2"/><circle cx="20" cy="19" r="11" fill="none" stroke="#e0a91c" stroke-width="2.5"/><path d="M20 11 L22.4 16.4 L28 17 L23.8 20.8 L25 26.4 L20 23.5 L15 26.4 L16.2 20.8 L12 17 L17.6 16.4 Z" fill="#fff3b0" stroke="#b07800" stroke-width="1.2" stroke-linejoin="round"/></svg>`,
+  bolt: `<svg viewBox="0 0 40 40"><path d="M23 3 L8 23 H19 L16 37 L32 15 H21 Z" fill="#7fe3ff" stroke="#0f5a78" stroke-width="2.5" stroke-linejoin="round"/></svg>`,
+  cannon: `<svg viewBox="0 0 100 60"><g transform="rotate(18 50 30)"><rect x="6" y="20" width="62" height="16" rx="7" fill="#7a8090" stroke="#2b2e36" stroke-width="3"/><rect x="62" y="16" width="30" height="24" rx="6" fill="#9aa1b2" stroke="#2b2e36" stroke-width="3"/><rect x="2" y="17" width="16" height="22" rx="5" fill="#5d6372" stroke="#2b2e36" stroke-width="3"/><rect x="20" y="22" width="44" height="4" rx="2" fill="#b4bac8"/></g></svg>`,
+  napalm: `<svg viewBox="0 0 100 70"><g transform="rotate(-15 50 35)"><rect x="34" y="26" width="52" height="22" rx="8" fill="#9b8fd8" stroke="#2b2e36" stroke-width="3"/><rect x="72" y="30" width="20" height="14" rx="4" fill="#c7bdf2" stroke="#2b2e36" stroke-width="3"/><ellipse cx="30" cy="37" rx="22" ry="25" fill="#ff8a1c" stroke="#2b2e36" stroke-width="3"/><ellipse cx="30" cy="37" rx="12" ry="15" fill="#2b2e36"/><ellipse cx="30" cy="37" rx="7" ry="9" fill="#ffd34a"/></g></svg>`,
+  speed: `<svg viewBox="0 0 100 70"><path d="M58 30 L96 4 L84 30 L98 26 L70 48 Z" fill="#ffcf3a" stroke="#ff7a00" stroke-width="3" stroke-linejoin="round"/><g transform="rotate(-24 45 46)"><rect x="6" y="34" width="72" height="24" rx="12" fill="#2a2d35" stroke="#15171c" stroke-width="3"/><circle cx="20" cy="46" r="7" fill="#7b8396"/><circle cx="36" cy="46" r="7" fill="#7b8396"/><circle cx="52" cy="46" r="7" fill="#7b8396"/><circle cx="66" cy="46" r="7" fill="#7b8396"/></g></svg>`,
+  jump: `<svg viewBox="0 0 40 40"><path d="M20 4 L36 20 H27 V36 H13 V20 H4 Z" stroke-linejoin="round"/></svg>`,
+  dash: `<svg viewBox="0 0 40 40"><path d="M4 20 L16 9 V15 H34 V25 H16 V31 Z" stroke-linejoin="round"/><path d="M24 11 H36 M26 29 H36" stroke-width="3" stroke="#b9bcc4" stroke-linecap="round"/></svg>`,
+  mouseL: `<svg viewBox="0 0 24 32"><rect x="2" y="2" width="20" height="28" rx="10" fill="#e8eaf0" stroke="#22252c" stroke-width="2"/><path d="M12 2 V13 M2 13 H22" stroke="#22252c" stroke-width="2"/><path d="M3 13 V12 A9 9 0 0 1 12 3 V13 Z" fill="#3c414d"/></svg>`,
+  mouseR: `<svg viewBox="0 0 24 32"><rect x="2" y="2" width="20" height="28" rx="10" fill="#e8eaf0" stroke="#22252c" stroke-width="2"/><path d="M12 2 V13 M2 13 H22" stroke="#22252c" stroke-width="2"/><path d="M21 13 V12 A9 9 0 0 0 12 3 V13 Z" fill="#3c414d"/></svg>`,
+  trophy: `<svg viewBox="0 0 40 40"><path d="M11 5 H29 V15 A9 9 0 0 1 11 15 Z" fill="#ffd23f" stroke="#7a5200" stroke-width="2"/><path d="M11 8 H5 V11 A6 6 0 0 0 12 17 M29 8 H35 V11 A6 6 0 0 1 28 17" fill="none" stroke="#7a5200" stroke-width="2.5"/><rect x="17" y="23" width="6" height="7" fill="#e8b42a"/><rect x="11" y="30" width="18" height="6" rx="2" fill="#ffd23f" stroke="#7a5200" stroke-width="2"/></svg>`,
+  check: `<svg viewBox="0 0 64 64"><path d="M6 34 L24 52 L58 10" fill="none" stroke="#1d6b12" stroke-width="15" stroke-linecap="round" stroke-linejoin="round"/><path d="M6 34 L24 52 L58 10" fill="none" stroke="#7dff3a" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
+}
+
+// Tank modules (hit-location damage, damage.js MODULES order): small status icons.
+const MOD_ICON = {
+  engine: `<svg viewBox="0 0 24 24"><path d="M3 9h3V7h3V5h6v2h2l2 3h2v6h-2l-2 3H9l-3-3H3z" fill="currentColor"/><circle cx="12" cy="12.5" r="2.6" fill="#1b1d24"/></svg>`,
+  track: `<svg viewBox="0 0 24 24"><rect x="2" y="7" width="20" height="10" rx="5" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="7.5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="16.5" cy="12" r="2" fill="currentColor"/></svg>`,
+  turret: `<svg viewBox="0 0 24 24"><path d="M4 17c0-5 3.5-8 8-8s8 3 8 8z" fill="currentColor"/><rect x="12" y="10" width="10" height="2.6" rx="1.2" fill="currentColor"/><rect x="3" y="17" width="18" height="3" rx="1.4" fill="currentColor"/></svg>`,
+  gun: `<svg viewBox="0 0 24 24"><rect x="2" y="9" width="8" height="7" rx="1.5" fill="currentColor"/><rect x="9" y="11" width="13" height="3" rx="1.4" fill="currentColor"/><rect x="19" y="10" width="3" height="5" rx="1" fill="currentColor"/></svg>`,
+  ammo: `<svg viewBox="0 0 24 24"><path d="M9 21V9c0-3 1.3-5.5 3-7 1.7 1.5 3 4 3 7v12z" fill="currentColor"/><rect x="8" y="17" width="8" height="2.2" fill="#1b1d24"/></svg>`,
+}
+const MODULE_UI = [
+  ['engine', 'ENGINE', MOD_ICON.engine],
+  ['trackL', 'L TRACK', MOD_ICON.track],
+  ['trackR', 'R TRACK', MOD_ICON.track],
+  ['turret', 'TURRET', MOD_ICON.turret],
+  ['gun', 'GUN', MOD_ICON.gun],
+  ['ammo', 'AMMO', MOD_ICON.ammo],
+]
+// Labels over a damage number: where the round landed.
+const HIT_TAG = { ricochet: 'RICOCHET', armor: 'ARMOR', engine: 'ENGINE', ammo: 'AMMO RACK', track: 'TRACK', turret: 'TURRET', gun: 'GUN' }
+
+// The drill commander: a blocky soldier with a beret and a moustache, pointing.
+const COMMANDER = `<svg viewBox="0 0 120 160">
+  <rect x="36" y="118" width="20" height="40" fill="#2c3a2c"/><rect x="60" y="118" width="20" height="40" fill="#2c3a2c"/>
+  <rect x="34" y="150" width="22" height="9" rx="2" fill="#1a1a1a"/><rect x="60" y="150" width="22" height="9" rx="2" fill="#1a1a1a"/>
+  <rect x="30" y="66" width="56" height="56" rx="4" fill="#4d6a46"/>
+  <rect x="55" y="66" width="6" height="56" fill="#3f5939"/>
+  <rect x="36" y="76" width="14" height="9" rx="2" fill="#3f5939"/><rect x="66" y="76" width="14" height="9" rx="2" fill="#3f5939"/>
+  <circle cx="58" cy="92" r="2.2" fill="#d9c25a"/><circle cx="58" cy="104" r="2.2" fill="#d9c25a"/>
+  <rect x="30" y="112" width="56" height="6" fill="#2b2b2b"/><rect x="54" y="111" width="9" height="8" fill="#c9a640"/>
+  <rect x="12" y="68" width="18" height="46" rx="4" fill="#4d6a46"/><rect x="12" y="110" width="18" height="10" rx="3" fill="#e9c39a"/>
+  <g transform="rotate(-62 94 72)"><rect x="86" y="68" width="18" height="44" rx="4" fill="#4d6a46"/><rect x="86" y="108" width="18" height="12" rx="3" fill="#e9c39a"/></g>
+  <rect x="38" y="18" width="40" height="46" rx="8" fill="#e9c39a"/>
+  <path d="M33 26 Q58 4 84 20 L84 28 L36 30 Z" fill="#2f5a31"/>
+  <rect x="34" y="26" width="48" height="6" rx="3" fill="#24461f"/>
+  <circle cx="74" cy="22" r="4" fill="#d9c25a"/>
+  <rect x="46" y="38" width="6" height="7" rx="1" fill="#1b1b1b"/><rect x="64" y="38" width="6" height="7" rx="1" fill="#1b1b1b"/>
+  <rect x="44" y="33" width="10" height="3" rx="1" fill="#3a2a1a"/><rect x="62" y="33" width="10" height="3" rx="1" fill="#3a2a1a"/>
+  <path d="M44 51 Q58 45 72 51 L72 55 Q58 50 44 55 Z" fill="#3a2a1a"/>
+  <rect x="53" y="56" width="10" height="2" rx="1" fill="#9b5a46"/>
+</svg>`
+
+// The commander saluting (first-duel send-off): right arm up to the beret.
+const COMMANDER_SALUTE = COMMANDER.replace(
+  '<g transform="rotate(-62 94 72)"><rect x="86" y="68" width="18" height="44" rx="4" fill="#4d6a46"/><rect x="86" y="108" width="18" height="12" rx="3" fill="#e9c39a"/></g>',
+  '<g transform="rotate(-150 94 72)"><rect x="86" y="68" width="18" height="30" rx="4" fill="#4d6a46"/></g><g transform="rotate(-80 84 46)"><rect x="70" y="40" width="16" height="30" rx="4" fill="#4d6a46"/><rect x="70" y="30" width="16" height="12" rx="3" fill="#e9c39a"/></g>',
+)
+
+// Scoreboard icons: the enemy is a cartoon tank with eyes; the player falls back to a
+// helmeted face when the platform gives no profile picture.
+const FOE_TANK = `<svg viewBox="0 0 64 64"><rect x="8" y="34" width="48" height="16" rx="8" fill="#2f6a33"/><circle cx="17" cy="42" r="5" fill="#ffe15a"/><circle cx="32" cy="42" r="5" fill="#ffe15a"/><circle cx="47" cy="42" r="5" fill="#ffe15a"/><path d="M12 34 Q14 22 32 21 Q50 22 52 34 Z" fill="#6fcf5a"/><rect x="38" y="20" width="20" height="5" rx="2.5" fill="#6fcf5a" transform="rotate(-18 38 22)"/><circle cx="26" cy="28" r="3.2" fill="#1d2a1d"/><circle cx="36" cy="28" r="3.2" fill="#1d2a1d"/><circle cx="27" cy="27" r="1.1" fill="#fff"/><circle cx="37" cy="27" r="1.1" fill="#fff"/><path d="M27 32 Q31 35 35 32" stroke="#1d2a1d" stroke-width="1.6" fill="none" stroke-linecap="round"/></svg>`
+const YOU_FACE = `<svg viewBox="0 0 64 64"><rect x="16" y="18" width="32" height="34" rx="7" fill="#e9c39a"/><path d="M12 26 Q32 4 52 26 L52 30 L12 30 Z" fill="#3e6b3a"/><rect x="12" y="27" width="40" height="5" rx="2.5" fill="#2c4f29"/><rect x="21" y="34" width="9" height="7" rx="2" fill="#1b1b1b"/><rect x="34" y="34" width="9" height="7" rx="2" fill="#1b1b1b"/><path d="M26 46 Q32 50 38 46" stroke="#7a3d2a" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`
+
+function el(tag, cls, html = '') {
+  const e = document.createElement(tag)
+  if (cls) e.className = cls
+  if (html) e.innerHTML = html
+  return e
+}
+
+export function keycap(text, extra = '') {
+  return `<span class="key ${extra}">${text}</span>`
+}
+
+// 1234 -> "1,234"; 150000 -> "150K"; 2500000 -> "2.5M".
+export function formatCoins(n) {
+  n = Math.round(n)
+  if (n < 100000) return n.toLocaleString('en-US')
+  const units = [
+    [1e12, 'T'],
+    [1e9, 'B'],
+    [1e6, 'M'],
+    [1e3, 'K'],
+  ]
+  for (const [v, s] of units) if (n >= v) return `${+(n / v).toFixed(n >= v * 100 ? 0 : 1)}${s}`
+  return String(n)
+}
+
+export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
+  const root = el('div', 'hud')
+
+  // Centre.
+  const cross = el('div', 'crosshair', '<i></i><i></i><i></i><i></i><b></b><b></b><s class="up"></s><s class="right"></s><s class="down"></s><s class="left"></s>')
+  const reticle = el('div', 'gun-reticle')
+  const hitmarker = el('div', 'hitmarker')
+  const vignette = el('div', 'vignette')
+  const boostVignette = el('div', 'vignette boost')
+  const floaters = el('div', 'floaters')
+  const labels = el('div', 'labels')
+  const msg = el('div', 'msg outlined', '<div class="big"></div><div class="small"></div>')
+
+  // Bottom left.
+  const bl = el('div', 'bl')
+  const abilities = el('div', 'abilities')
+  const mkAbility = (key, icon, fn) => {
+    const a = el('div', 'ability tap', `${icon}${keycap(key, 'small')}<span class="cd outlined"></span>`)
+    a.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      fn?.()
+    })
+    abilities.appendChild(a)
+    return { el: a, cd: a.querySelector('.cd'), last: -1 }
+  }
+  const jumpA = mkAbility('SPACE', ICON.jump, onJump)
+  const dashA = mkAbility('Q', ICON.dash, onDash)
+  const health = el('div', 'health', '<div class="lag"></div><div class="fill"></div><span class="num outlined">100</span>')
+  // Damaged modules, shown just above the health bar (only the ones that are hurt).
+  const modules = el('div', 'modules')
+  const modEls = {}
+  for (const [id, label, icon] of MODULE_UI) {
+    const m = el('div', 'mod outlined', `${icon}<span>${label}</span>`)
+    modules.appendChild(m)
+    modEls[id] = m
+  }
+  bl.append(abilities, modules, health)
+
+  // Bottom centre.
+  const bc = el('div', 'bc')
+  // Context hints: what the mouse does with the selected weapon.
+  const hints = el('div', 'hints outlined', `<span class="hint">${ICON.mouseL}Fire</span><span class="hint">${ICON.mouseR}Zoom</span><span class="hint">${keycap('ESC')}Cursor</span>`)
+  const hintsLob = el('div', 'hints lob outlined', `<span class="hint">${ICON.mouseL}Use Napalm</span>`)
+  hintsLob.style.display = 'none'
+  const hotbar = el('div', 'hotbar')
+  const mkSlot = (n, name, icon) => {
+    const wrap = el('div', 'slotwrap tap', `${keycap(String(n))}`)
+    const s = el('div', 'slot', `<div class="reload"></div>${icon}<span class="ammo outlined"></span><span class="label outlined">${name}</span>`)
+    wrap.appendChild(s)
+    wrap.addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      onSlot?.(n)
+    })
+    hotbar.appendChild(wrap)
+    return { el: s, reload: s.querySelector('.reload'), ammo: s.querySelector('.ammo'), label: s.querySelector('.label'), name, cache: {} }
+  }
+  const slots = [mkSlot(1, 'Cannon', ICON.cannon), mkSlot(2, 'Napalm', ICON.napalm), mkSlot(3, 'Speed', ICON.speed)]
+  bc.append(hints, hintsLob, hotbar)
+
+  // Top.
+  const tutor = el(
+    'div',
+    'tutor hidden',
+    `<div class="portrait"><span class="pose-point">${COMMANDER}</span><span class="pose-salute">${COMMANDER_SALUTE}</span></div><div class="title outlined"></div><div class="line outlined"></div><div class="bar"><i></i></div><div class="check">${ICON.check}</div><button class="skip tap" type="button">Skip tutorial</button>`,
+  )
+  tutor.querySelector('.skip').addEventListener('pointerdown', (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    onSkip?.()
+  })
+  const score = el(
+    'div',
+    'score',
+    `<div class="row"><div class="coins pill">${ICON.coin}<span class="outlined">0</span></div><div class="wins pill">${ICON.trophy}<span class="outlined">0</span></div></div><div class="row"><div class="round outlined"></div><div class="power outlined">${ICON.bolt}<span>0</span></div></div>`,
+  )
+  const coinsPill = score.querySelector('.coins')
+  // Results screen: a full-screen card that waits for the player (Continue / Enter).
+  const results = el(
+    'div',
+    'results hidden',
+    `<div class="card"><div class="title outlined"></div><div class="sub outlined"></div><div class="rows"></div><div class="total"><span class="outlined">Total</span><span class="amt outlined">${ICON.coin}<b>0</b></span></div><div class="extra outlined"></div><div class="btns"><button class="hubbtn tap" type="button">Hub</button><button class="go tap" type="button"></button></div></div>`,
+  )
+  const board = el(
+    'div',
+    'board hidden',
+    `<div class="side you"><div class="pfp">${YOU_FACE}</div><span class="pts outlined">0</span></div><div class="clock outlined">3:00</div><div class="side foe"><span class="pts outlined">0</span><div class="pfp">${FOE_TANK}</div></div>`,
+  )
+  const fps = el('div', 'fps')
+
+  root.append(vignette, boostVignette, labels, floaters, cross, reticle, hitmarker, msg, bl, bc, board, tutor, score, results, fps)
+
+  // --- Coins counter: eases toward the saved amount, so gains visibly count up ---------
+  let coinsTarget = null
+  let coinsShown = 0
+  function bumpCoins() {
+    coinsPill.classList.remove('bump')
+    void coinsPill.offsetWidth
+    coinsPill.classList.add('bump')
+  }
+
+  // --- Results screen -----------------------------------------------------------------
+  let resultsArmed = false
+  let countRaf = 0
+  // action: 'next' (the next duel / a retry) or 'hub'.
+  function continueResults(action, viaPointer) {
+    if (!resultsArmed) return
+    resultsArmed = false
+    onContinue?.(action, viaPointer)
+  }
+  for (const [sel, action] of [
+    ['.go', 'next'],
+    ['.hubbtn', 'hub'],
+  ]) {
+    results.querySelector(sel).addEventListener('pointerdown', (e) => {
+      e.preventDefault()
+      e.stopPropagation()
+      continueResults(action, e.pointerType === 'mouse')
+    })
+  }
+  // Taps on the backdrop must not reach the game (no stray shots or camera drags).
+  results.addEventListener('pointerdown', (e) => e.stopPropagation())
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || results.classList.contains('hidden')) return
+    if (e.code === 'Enter' || e.code === 'NumpadEnter') continueResults('next', false)
+  })
+  document.body.appendChild(root)
+
+  const cache = {}
+  const set = (key, value, fn) => {
+    if (cache[key] === value) return
+    cache[key] = value
+    fn(value)
+  }
+
+  let msgTimer = 0
+  let vignetteLevel = 0
+  let lastHp = 100
+
+  const labelEls = new Map()
+
+  let reserved = []
+  function placeBoard() {
+    const W = window.innerWidth
+    const bw = board.offsetWidth || 420
+    const bh = board.offsetHeight || 70
+    const left = (W - bw) / 2
+    let top = 8
+    for (const a of reserved) {
+      const overlapX = a.left < left + bw && a.left + a.width > left
+      const overlapY = a.top < top + bh && a.top + a.height > top
+      if (overlapX && overlapY) top = Math.max(top, a.top + a.height + 6)
+    }
+    board.style.top = `${top}px`
+    return board.classList.contains('hidden') ? 0 : top + bh
+  }
+  function placeTutor() {
+    const W = window.innerWidth
+    const H = window.innerHeight
+    const touch = document.body.classList.contains('touch-ui')
+    const want = Math.min(W * 0.94, 760)
+    const portraitPad = W > 640 ? 50 : 0 // the commander hangs off the banner's left edge
+    const boardBottom = placeBoard()
+    let top = Math.max(touch ? 12 : Math.min(128, Math.max(56, H * 0.12)), boardBottom + 10)
+    const h = tutor.offsetHeight || 100
+    const band = reserved.filter((a) => a.top < top + h && a.top + a.height > top)
+    let left = (W - want) / 2
+    let width = want
+    const right = band.reduce((m, a) => Math.max(m, a.left + a.width), 0)
+    if (right > left - portraitPad) {
+      const avail = W - right - portraitPad - 12
+      if (avail >= 420) {
+        width = Math.min(want, avail)
+        left = right + portraitPad + (avail - width) / 2
+      } else {
+        top = reserved.reduce((m, a) => Math.max(m, a.top + a.height), top) + 8
+      }
+    }
+    tutor.style.left = `${left}px`
+    tutor.style.width = `${width}px`
+    tutor.style.top = `${top}px`
+    // The score pill (top-right) steps below the banner (and its Skip button) while it shows.
+    const showing = !tutor.classList.contains('hidden')
+    const sw = score.offsetWidth || 120
+    score.style.top = showing && left + width > W - sw - 24 ? `${top + h + 56}px` : ''
+  }
+  window.addEventListener('resize', placeTutor)
+
+  // Touch: the health bar moves from the bottom-left (where the joystick lives) to above the hotbar.
+  let healthInBar = false
+  function placeHealth() {
+    const touch = document.body.classList.contains('touch-ui')
+    if (touch === healthInBar) return
+    healthInBar = touch
+    if (touch) bc.insertBefore(health, hotbar)
+    else bl.appendChild(health)
+    health.parentNode.insertBefore(modules, health)
+    placeTutor()
+  }
+
+  return {
+    root,
+    // Everything that follows the player's tank, each frame.
+    update(dt, tank, opts = {}) {
+      placeHealth()
+      if (coinsTarget !== null && coinsShown !== coinsTarget) {
+        const d = coinsTarget - coinsShown
+        coinsShown = Math.abs(d) < 0.5 ? coinsTarget : coinsShown + d * Math.min(1, dt * 5)
+        set('coins', formatCoins(coinsShown), (v) => (coinsPill.querySelector('span').textContent = v))
+      }
+      const hp = Math.ceil(tank.hp)
+      const frac = Math.max(0, tank.hp / tank.maxHp)
+      set('hp', hp, (v) => {
+        health.querySelector('.num').textContent = String(v)
+        health.querySelector('.fill').style.width = `calc(${frac * 100}% - ${6 * frac}px)`
+        health.querySelector('.lag').style.width = `calc(${frac * 100}% - ${6 * frac}px)`
+        health.classList.toggle('mid', frac <= 0.5 && frac > 0.25)
+        health.classList.toggle('low', frac <= 0.25)
+      })
+      // Module states: hidden while healthy, amber when hurt, red when wrecked; a pulse on each hit.
+      const st = tank.dmg?.status()
+      if (st) {
+        for (const [id] of MODULE_UI) {
+          const w = st.wear[id]
+          const level = w < 0.02 ? 0 : w < 0.5 ? 1 : 2
+          const fire = id === 'engine' && st.fire
+          set(`mod-${id}`, `${level}${fire ? 'f' : ''}${st.hitT[id] < 0.1 ? 'h' : ''}`, () => {
+            const e = modEls[id]
+            e.classList.toggle('show', level > 0)
+            e.classList.toggle('crit', level === 2)
+            e.classList.toggle('fire', fire)
+            if (st.hitT[id] < 0.1) {
+              e.classList.remove('hit')
+              void e.offsetWidth
+              e.classList.add('hit')
+            }
+          })
+        }
+      }
+      if (hp < lastHp) vignetteLevel = Math.min(1, vignetteLevel + (lastHp - hp) / 30)
+      lastHp = hp
+      vignetteLevel = Math.max(0, vignetteLevel - dt * 1.5)
+      vignette.style.opacity = String(Math.max(vignetteLevel, frac < 0.25 && tank.alive ? 0.35 + Math.sin(performance.now() * 0.006) * 0.12 : 0))
+      boostVignette.style.opacity = tank.boostT > 0 ? '1' : '0'
+
+      // Abilities.
+      for (const [a, cd] of [
+        [jumpA, tank.jumpCd],
+        [dashA, tank.dashCd],
+      ]) {
+        const txt = cd > 0 ? cd.toFixed(1) : ''
+        set(a === jumpA ? 'jcd' : 'dcd', txt, (v) => {
+          a.cd.textContent = v
+          const cooling = v !== ''
+          if (!cooling && a.el.classList.contains('cooling')) {
+            a.el.classList.remove('ready-pulse')
+            void a.el.offsetWidth
+            a.el.classList.add('ready-pulse')
+          }
+          a.el.classList.toggle('cooling', cooling)
+        })
+      }
+
+      // Weapon slots.
+      const W = opts.weapons
+      for (const [i, key] of [
+        [0, 'cannon'],
+        [1, 'napalm'],
+      ]) {
+        const s = slots[i]
+        const loaded = tank.ammo[key]
+        const reloading = loaded === 0
+        const p = reloading ? tank.reloadT[key] / W[key].reload : 0
+        set(`sel${i}`, tank.weapon === key, (v) => s.el.classList.toggle('selected', v))
+        set(`am${i}`, `${loaded}:${W[key].magazine}`, (v) => {
+          s.ammo.textContent = v
+          s.ammo.classList.toggle('empty', reloading)
+        })
+        set(`rl${i}`, reloading ? Math.round((1 - p) * 100) : 0, (v) => (s.reload.style.height = `${v}%`))
+        set(`lb${i}`, reloading ? 'Reloading' : s.name, (v) => {
+          s.label.textContent = v
+          s.label.classList.toggle('long', v.length > 7)
+        })
+      }
+      const sp = slots[2]
+      const boosting = tank.boostT > 0
+      set('bst', boosting ? 'on' : tank.boostCd > 0 ? Math.ceil(tank.boostCd) : 'ready', (v) => {
+        sp.el.classList.toggle('active-boost', v === 'on')
+        sp.el.classList.toggle('cooling', typeof v === 'number')
+        sp.ammo.textContent = typeof v === 'number' ? `${v}s` : ''
+      })
+      set('bstfill', boosting ? 0 : tank.boostCd > 0 ? Math.round((tank.boostCd / opts.boostCooldown) * 100) : 0, (v) => (sp.reload.style.height = `${v}%`))
+
+      cross.classList.toggle('reloading', tank.ammo[tank.weapon] === 0)
+      const lob = tank.weapon === 'napalm'
+      set('lob', lob, (v) => {
+        cross.classList.toggle('lob', v)
+        hints.style.display = v ? 'none' : ''
+        hintsLob.style.display = v ? '' : 'none'
+      })
+      cross.classList.toggle('zoomed', !!opts.zoomed)
+
+      // Gun reticle: where the barrel actually points, projected.
+      if (opts.reticle) {
+        reticle.classList.remove('off')
+        reticle.style.left = `${opts.reticle.x}px`
+        reticle.style.top = `${opts.reticle.y}px`
+      } else reticle.classList.add('off')
+
+      if (msgTimer > 0) {
+        msgTimer -= dt
+        if (msgTimer <= 0) msg.classList.remove('show')
+      }
+    },
+
+    // The duel scoreboard: { you, foe, time (s), pfp (url|''), show }
+    setBoard(b) {
+      set('bShow', !!b.show, (v) => {
+        board.classList.toggle('hidden', !v)
+        placeTutor()
+      })
+      if (!b.show) return
+      set('bYou', b.you, (v) => {
+        const e = board.querySelector('.you .pts')
+        e.textContent = String(v)
+        e.classList.remove('bump')
+        void e.offsetWidth
+        e.classList.add('bump')
+      })
+      set('bFoe', b.foe, (v) => {
+        const e = board.querySelector('.foe .pts')
+        e.textContent = String(v)
+        e.classList.remove('bump')
+        void e.offsetWidth
+        e.classList.add('bump')
+      })
+      const t = Math.max(0, Math.ceil(b.time))
+      set('bTime', t, (v) => {
+        const c = board.querySelector('.clock')
+        c.textContent = `${Math.floor(v / 60)}:${String(v % 60).padStart(2, '0')}`
+        c.classList.toggle('low', v <= 30)
+      })
+      set('bPfp', b.pfp || '', (v) => {
+        if (!v) return
+        const img = new Image()
+        img.alt = ''
+        img.onload = () => {
+          const holder = board.querySelector('.you .pfp')
+          holder.innerHTML = ''
+          holder.appendChild(img)
+        }
+        img.src = v
+      })
+    },
+
+    // { wins, coins, power, label } (top right).
+    setScore({ wins, coins, power, label }) {
+      set('wins', wins, (v) => (score.querySelector('.wins span').textContent = String(v)))
+      // The first value and spending show at once; gains count up in update().
+      if (coinsTarget === null || coins < coinsTarget) {
+        coinsShown = coins
+        set('coins', formatCoins(coins), (v) => (coinsPill.querySelector('span').textContent = v))
+      }
+      coinsTarget = coins
+      set('power', power, (v) => (score.querySelector('.power span').textContent = `Power ${v}`))
+      set('round', label, (v) => {
+        const r = score.querySelector('.round')
+        r.textContent = v
+        r.style.display = v ? '' : 'none'
+      })
+    },
+
+    // 'hub': driving round the Hub (no hotbar, crosshair, health or scoreboard); 'battle'.
+    setMode(mode) {
+      root.classList.toggle('hub', mode === 'hub')
+    },
+
+    // "+N" coins popping at a screen point ({x, y} CSS px; null = under the counter) and
+    // flying into the coins counter, which bumps when they land.
+    coinGain(amount, screen) {
+      if (!(amount > 0)) return
+      const target = coinsPill.getBoundingClientRect()
+      const tx = target.left + target.width * 0.3
+      const ty = target.top + target.height / 2
+      const x = screen?.x ?? tx - 40
+      const y = screen?.y ?? ty + 56
+      const c = el('div', 'coin-pop outlined', `${ICON.coin}+${formatCoins(amount)}`)
+      c.style.left = `${x}px`
+      c.style.top = `${y}px`
+      floaters.appendChild(c)
+      const dx = tx - x
+      const dy = ty - y
+      const anim = c.animate(
+        [
+          { transform: 'translate(-50%, -50%) scale(0.4)', opacity: 0 },
+          { transform: 'translate(-50%, -90%) scale(1.15)', opacity: 1, offset: 0.18 },
+          { transform: 'translate(-50%, -90%) scale(1)', opacity: 1, offset: 0.5 },
+          { transform: `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px)) scale(0.55)`, opacity: 0.85 },
+        ],
+        { duration: 1150, easing: 'cubic-bezier(0.5, 0, 0.75, 0)' },
+      )
+      anim.onfinish = () => {
+        c.remove()
+        bumpCoins()
+      }
+    },
+
+    // Show the duel's results, or hide them (null).
+    // { won, level, rows: [{ label, count|null, coins }], total, winsGained, next }
+    results(r) {
+      cancelAnimationFrame(countRaf)
+      if (!r) {
+        results.classList.add('hidden')
+        resultsArmed = false
+        return
+      }
+      document.exitPointerLock?.() // the player needs the cursor for the button
+      const card = results.querySelector('.card')
+      card.classList.toggle('lost', !r.won)
+      results.querySelector('.title').textContent = r.won ? 'DUEL WON!' : 'DUEL LOST'
+      results.querySelector('.sub').textContent = `Duel ${r.level}`
+      results.querySelector('.rows').innerHTML = r.rows
+        .map(
+          (row, i) =>
+            `<div class="row" style="--i:${i}"><span class="label">${row.label}</span><span class="count">${row.count === null ? '' : `×${row.count}`}</span><span class="amt">${ICON.coin}+${formatCoins(row.coins)}</span></div>`,
+        )
+        .join('')
+      results.querySelector('.extra').innerHTML = r.winsGained ? `${ICON.trophy}+${r.winsGained} Win` : 'Upgrade your tank and try again!'
+      results.querySelector('.go').textContent = r.won ? `Next: ${r.next}` : `Retry ${r.next}`
+      const totalEl = results.querySelector('.total b')
+      totalEl.textContent = '0'
+      results.classList.remove('hidden')
+      card.classList.remove('in')
+      void card.offsetWidth
+      card.classList.add('in')
+      // The total counts up once the rows are in.
+      const start = performance.now() + 150 * r.rows.length + 250
+      const tick = (now) => {
+        const k = Math.min(1, Math.max(0, (now - start) / 900))
+        totalEl.textContent = formatCoins(r.total * (1 - (1 - k) ** 3))
+        if (k < 1) countRaf = requestAnimationFrame(tick)
+        else bumpCoins()
+      }
+      countRaf = requestAnimationFrame(tick)
+      resultsArmed = false
+      setTimeout(() => (resultsArmed = !results.classList.contains('hidden')), 700) // no accidental instant skip
+    },
+
+    // { title, line (html), progress 0..1, done }
+    tutorial(step) {
+      if (!step) {
+        if (!tutor.classList.contains('hidden')) {
+          tutor.classList.add('hidden')
+          placeTutor()
+        }
+        cache.tTitle = cache.tLine = null
+        return
+      }
+      let place = false
+      if (tutor.classList.contains('hidden')) {
+        tutor.classList.remove('hidden')
+        place = true
+      }
+      set('tTitle', step.title, (v) => (tutor.querySelector('.title').textContent = v))
+      set('tLine', step.line, (v) => {
+        tutor.querySelector('.line').innerHTML = v
+        place = true
+      })
+      if (place) placeTutor() // after the text is in, so its height is measured right
+      set('tProg', Math.round(step.progress * 100), (v) => (tutor.querySelector('.bar i').style.width = `${v}%`))
+      set('tDone', !!step.done, (v) => tutor.querySelector('.check').classList.toggle('on', v))
+      set('tSkip', !!step.skippable, (v) => (tutor.querySelector('.skip').style.display = v ? '' : 'none'))
+      set('tNoBar', !!step.noBar, (v) => tutor.classList.toggle('nobar', v))
+      set('tSalute', !!step.salute, (v) => tutor.classList.toggle('salute', v))
+    },
+
+    // Move the centre banner (e.g. beside an open shop panel); null puts it back.
+    messageAt(pos) {
+      msg.style.left = pos ? pos[0] : ''
+      msg.style.top = pos ? pos[1] : ''
+    },
+
+    message(big, small = '', seconds = 2, color = '#fff') {
+      const b = msg.querySelector('.big')
+      b.textContent = big
+      b.style.color = color
+      msg.querySelector('.small').textContent = small
+      msg.classList.remove('pop')
+      void msg.offsetWidth
+      msg.classList.add('show', 'pop')
+      msgTimer = seconds
+    },
+
+    hitMarker(kill) {
+      hitmarker.classList.remove('show', 'kill')
+      void hitmarker.offsetWidth
+      hitmarker.classList.add('show')
+      if (kill) hitmarker.classList.add('kill')
+    },
+
+    // screen: {x, y} in CSS px; tag: where it hit (HIT_TAG key), shown above the number.
+    damageNumber(screen, amount, big, tag = null) {
+      if (!screen) return
+      const label = HIT_TAG[tag]
+      const d = el('div', `dmg outlined${big ? ' big' : ''}${tag ? ` tag-${tag}` : ''}`, `${label ? `<small>${label}</small>` : ''}${Math.round(amount)}`)
+      d.style.left = `${screen.x + (Math.random() - 0.5) * 30}px`
+      d.style.top = `${screen.y}px`
+      floaters.appendChild(d)
+      setTimeout(() => d.remove(), 950)
+    },
+
+    // items: [{ id, name, power?, hp, max, screen: {x, y} | null }]
+    labels(items) {
+      const seen = new Set()
+      for (const it of items) {
+        seen.add(it.id)
+        let e = labelEls.get(it.id)
+        if (!e) {
+          e = el('div', 'enemy-tag outlined', `<span class="nm"></span><span class="pw">${ICON.bolt}<b></b></span><div class="hp"><i></i></div>`)
+          labels.appendChild(e)
+          labelEls.set(it.id, e)
+        }
+        if (!it.screen) {
+          e.style.display = 'none'
+          continue
+        }
+        e.style.display = ''
+        e.style.left = `${it.screen.x}px`
+        e.style.top = `${it.screen.y}px`
+        if (e.dataset.name !== it.name) e.firstChild.textContent = e.dataset.name = it.name
+        const pw = it.power ? formatCoins(it.power) : ''
+        if (e.dataset.pw !== pw) {
+          e.dataset.pw = pw
+          e.querySelector('.pw b').textContent = pw
+          e.querySelector('.pw').style.display = pw ? '' : 'none'
+        }
+        e.querySelector('i').style.width = `${Math.max(0, (it.hp / it.max) * 100)}%`
+      }
+      for (const [id, e] of labelEls) {
+        if (!seen.has(id)) {
+          e.remove()
+          labelEls.delete(id)
+        }
+      }
+    },
+
+    setFps(text) {
+      set('fps', text, (v) => (fps.textContent = v))
+    },
+
+    // The platform draws its toolbar + chat feed top-left ([{ left, top, width, height }] in CSS px):
+    // the tutorial banner shifts right of them, or drops below them when there is no room.
+    setReserved(areas) {
+      reserved = areas || []
+      placeTutor()
+    },
+  }
+}

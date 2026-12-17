@@ -1,0 +1,152 @@
+/* Touch controls (touch.js). Hidden unless body.touch-ui. */
+.touch-root {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  --pad: clamp(12px, 3vmin, 24px);
+  --safe-l: env(safe-area-inset-left, 0px);
+  --safe-r: env(safe-area-inset-right, 0px);
+  --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px);
+}
+.touch-ui .touch-root {
+  display: block;
+}
+.touch-root * {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* --- Zones: the left part moves, the rest looks ------------------------------ */
+.touch-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  pointer-events: auto;
+}
+.touch-left {
+  left: 0;
+  width: 45%;
+}
+.touch-right {
+  right: 0;
+  width: 55%;
+}
+
+/* --- Floating joystick -------------------------------------------------------- */
+.joy-base {
+  --size: clamp(104px, 28vmin, 150px);
+  position: absolute;
+  /* Resting spot (a hint); while held it is moved under the thumb. */
+  left: calc(var(--safe-l) + var(--pad) + var(--size) / 2 + 8px);
+  top: calc(100% - var(--safe-b) - var(--pad) - var(--size) / 2 - 8px);
+  width: var(--size);
+  height: var(--size);
+  margin: calc(var(--size) / -2) 0 0 calc(var(--size) / -2);
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  opacity: 0.55;
+  transition: opacity 0.15s;
+}
+.joy-base.active {
+  opacity: 1;
+}
+.joy-knob {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 44%;
+  height: 44%;
+  margin: -22% 0 0 -22%;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.75);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3);
+}
+
+/* --- Buttons -------------------------------------------------------------------- */
+.touch-btn {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 2px solid rgba(255, 255, 255, 0.45);
+  border-radius: 50%;
+  background: rgba(11, 42, 85, 0.45);
+  color: #fff;
+  font-family: inherit;
+  font-weight: 600;
+  font-size: clamp(12px, 3.2vmin, 16px);
+  line-height: 1;
+  letter-spacing: 0.04em;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.4);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+}
+.touch-btn:active,
+.touch-btn.on {
+  background: rgba(255, 196, 64, 0.75);
+  border-color: #fff;
+}
+.touch-btn svg {
+  width: 55%;
+  height: 55%;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Thumb arc in the bottom-right corner: FIRE biggest and closest to the thumb. */
+.touch-cluster {
+  --fire: clamp(84px, 22vmin, 116px);
+  --side: clamp(50px, 13vmin, 66px);
+  position: absolute;
+  right: calc(var(--safe-r) + var(--pad));
+  bottom: calc(var(--safe-b) + var(--pad));
+  width: calc(var(--fire) + var(--side) * 1.2 + 14px);
+  height: calc(var(--fire) + var(--side) * 1.2 + 14px);
+}
+.touch-cluster .touch-btn {
+  position: absolute;
+}
+.touch-btn.fire {
+  right: 0;
+  bottom: 0;
+  width: var(--fire);
+  height: var(--fire);
+  font-size: clamp(15px, 4vmin, 20px);
+  background: rgba(200, 40, 40, 0.5);
+  border-color: rgba(255, 210, 210, 0.7);
+}
+.touch-btn.fire.on {
+  background: rgba(255, 70, 50, 0.8);
+}
+.touch-btn.jump {
+  left: 0;
+  bottom: calc(var(--fire) * 0.18);
+  width: var(--side);
+  height: var(--side);
+}
+.touch-btn.dash {
+  left: calc(var(--side) * 0.55);
+  top: calc(var(--side) * 0.3);
+  width: var(--side);
+  height: var(--side);
+  color: #7dff8a;
+}
+.touch-btn.zoom {
+  right: calc(var(--fire) * 0.1);
+  top: 0;
+  width: calc(var(--side) * 0.82);
+  height: calc(var(--side) * 0.82);
+  font-size: clamp(10px, 2.6vmin, 13px);
+}
