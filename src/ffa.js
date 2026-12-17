@@ -1,6 +1,7 @@
-// Free-for-All (FFA in config; the server's rooms/FfaRoom.ts owns the rules): a drop-in respawn
-// deathmatch in the arena. One arena per Hub room: everyone in your Hub room who picks Free-for-All is
-// here. No lobby, no rounds: you spawn at once, fight, respawn after FFA.respawnDelay s, leave whenever.
+// Free-for-All (FFA in config; the server's ffaArena.ts owns the rules): a drop-in respawn
+// deathmatch in the arena. One arena per Hub room, run INSIDE the world room (its `ffa` roster and
+// `ffa*` messages): Bloxity's matchmaker pins each player to one room, so the arena can't be a room of
+// its own. Everyone in your Hub room who picks Free-for-All is here. No lobby, no rounds: you spawn at once, fight, respawn after FFA.respawnDelay s, leave whenever.
 //
 // Authority: this client simulates only its own tank. Every other player is a Tank switched to a
 // kinematic body (tank.setRemote) that follows their pose from the server, drawn FFA.delayMs in the
@@ -9,21 +10,21 @@
 // rest stay on the roster. The server owns every tank's armour, the deaths, the kills, spawn points and
 // spawn protection: tank.netDamage reports the local player's hits on the others (summed per
 // FFA.hitFlushMs; the server bounds them) and turns every other hit into a flash only. Shots are
-// relayed (`fire`) so the others' rounds fly here too, but only for show.
+// relayed (`ffaFire`) so the others' rounds fly here too, but only for show.
 //
 // Flow: Launch Pad -> the arena (panel: "N tanks in the arena", Leave) -> destroyed (death screen,
 // Respawn; the server lets you back after FFA.respawnDelay s) -> back at the spawn point farthest from
 // the enemies, protected for FFA.safeTime s -> ... -> Leave: a summary of the visit (Coins were paid per
 // kill on the spot; FFA.pay) -> Play again / Hub.
 import { Quaternion, Vector3 } from 'three'
-import { DEFAULT_PAINT, FFA, PAINTS, WEAPONS } from './config.js'
+import { DEFAULT_PAINT, FFA, NET, PAINTS, WEAPONS } from './config.js'
 import { duelReward } from './economy.js'
 import { statsFor, tiersFor } from './loadout.js'
 import { Tank } from './tank.js'
 import { myCountry } from './country.js'
 import { setCameraTarget } from './camera.js'
 import { getStateCallbacks } from '@colyseus/sdk'
-import { joinFfa, setFfaInvite, canPlayOnline } from './net.js'
+import { net, canPlayOnline } from './net.js'
 import { parseAvatar, parseLevels, parseLoadout } from './remotePlayers.js'
 import { adsAvailable, playerInRoom, playerJoined } from './bloxity.js'
 import { buildDefaultCharacter, loadBaseCharacter } from './avatar/character.js'
@@ -75,7 +76,8 @@ function firepower(tank) {
 export function createFfa({ state, player, scene, hud, weapons, profile, project, death, engines }) {
   let ui = null // hubUi (main.js bind): the arena panel
   let exitToHub = () => {}
-  let room = null
+  let room = null // the world room while in its arena (net.room)
+  let unhook = [] // roster / message listeners to drop on leaving
   let gen = 0 // bumps on every start/stop: a late join from an old attempt is dropped
   let phase = 'idle' // idle | joining | playing | dead | results
   let me = null // my roster entry
@@ -86,7 +88,6 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   let cullAt = 0
   let wantRespawn = false
   let askAt = 0
-  let leaving = false
   let attachedAt = 0
   let streak = 0
   let visit = null // this visit's tally: { kills, deaths, best, killCoins, bonusCoins, wins }
@@ -255,9 +256,9 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     hits.set(tank.netSid, (hits.get(tank.netSid) ?? 0) + amount)
   }
 
-  const send = (type, msg) => {
+  const send = (type, msg, to = room) => {
     try {
-      room?.send(type, msg)
+      to?.send(type, msg)
     } catch (err) {
       console.warn('[ffa] send failed', type, err)
     }
@@ -266,28 +267,24 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   const nameOf = (sid) => (sid === room?.sessionId ? 'You' : entries.get(sid)?.state.username || 'Player')
 
   // --- Room ------------------------------------------------------------------------------------------
-  function attach(r, relay) {
+  function attach(r) {
     room = r
     attachedAt = performance.now()
-    setFfaInvite(r, relay)
     try {
       const $ = getStateCallbacks(r)
-      $(r.state).players.onAdd((s, sid) => add(s, sid))
-      $(r.state).players.onRemove((_, sid) => remove(sid))
+      unhook.push($(r.state).ffa.onAdd((s, sid) => add(s, sid)))
+      unhook.push($(r.state).ffa.onRemove((_, sid) => remove(sid)))
     } catch (err) {
       console.warn('[ffa] roster unavailable', err)
     }
-    r.onMessage('fire', remoteFire)
-    r.onLeave(() => {
-      if (room !== r) return
-      if (leaving) return
-      hud.message('DISCONNECTED', 'Lost the arena server', 2, '#ff4a4a')
-      summary()
-    })
-    // The look the others draw (a joinById from an invite carried none), and the numbers hits are bounded by.
-    send('look', { paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout }, country: myCountry() })
+    unhook.push(r.onMessage('ffaFire', remoteFire))
+    // In: the server spawns us at once (`life` on our roster entry). The look the others draw comes
+    // with it, and the numbers our reported hits are bounded by.
     const fp = firepower(player)
-    send('stats', { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power })
+    send('ffaJoin', {
+      look: { paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout }, country: myCountry() },
+      stats: { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power },
+    })
   }
 
   // Another player fired: their round flies here too (for show: the server counts their hits).
@@ -310,7 +307,7 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   // The player's own shot (game.js onFire): relayed so the others draw it.
   function localFire(key, pos, dir, vel) {
     if (phase !== 'playing') return
-    send('fire', { w: key, p: [r3(pos.x), r3(pos.y), r3(pos.z)], d: [r3(dir.x), r3(dir.y), r3(dir.z)], v: vel ? [r3(vel.x), r3(vel.y), r3(vel.z)] : null, lock: player.lockTarget?.netSid ?? '' })
+    send('ffaFire', { w: key, p: [r3(pos.x), r3(pos.y), r3(pos.z)], d: [r3(dir.x), r3(dir.y), r3(dir.z)], v: vel ? [r3(vel.x), r3(vel.y), r3(vel.z)] : null, lock: player.lockTarget?.netSid ?? '' })
   }
 
   // --- Life and death --------------------------------------------------------------------------------
@@ -409,20 +406,20 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     })
   }
 
-  // Leave the room and park every remote tank (the phase is the caller's).
+  // Out of the arena and park every remote tank (the phase is the caller's).
   function closeRoom() {
     gen++
-    leaving = true
     const r = room
     room = null
-    if (r) {
+    for (const off of unhook) {
       try {
-        r.leave()
+        typeof off === 'function' && off()
       } catch {
         // Already gone.
       }
-      setFfaInvite(null)
     }
+    unhook = []
+    if (r && r === net.room) send('ffaLeave', undefined, r) // still in the world room: just out of the arena
     for (const sid of [...entries.keys()]) remove(sid)
     hits.clear()
     me = null
@@ -439,7 +436,7 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
   }
 
   function panel() {
-    const n = (room?.state.players.size ?? 0) || 1
+    const n = (room?.state.ffa?.size ?? 0) || 1
     ui?.ffaPanel({ title: 'Free-for-All', line: `${n} tank${n === 1 ? '' : 's'} in the arena`, buttons: [{ label: 'Leave', onTap: () => leave() }] })
   }
 
@@ -460,29 +457,30 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
     localFire,
     leave,
 
-    // Into the arena (Launch Pad Play, Play again, or an invite's room).
-    async start(pending = null) {
+    // Into the arena (Launch Pad Play, Play again).
+    start() {
       ffa.stop()
       const g = ++gen
-      leaving = false
       phase = 'joining'
       state.phase = 'lost' // held still until the server spawns us
       visit = { kills: 0, deaths: 0, best: 0, killCoins: 0, bonusCoins: 0, wins: 0 }
       streak = 0
       player.reset({ x: 0, z: FFA.spawnRing, facing: Math.PI })
-      ui?.ffaPanel({ title: 'Free-for-All', line: 'Entering the arena…', buttons: [{ label: 'Leave', onTap: () => exitToHub() }] })
-      const fp = firepower(player)
-      const joined = pending ?? (await joinFfa({ stats: { maxHp: player.maxHp, dps: fp.dps, burst: fp.burst, power: player.power } }))
-      if (g !== gen) {
-        joined?.room.leave()
-        return
-      }
-      if (!joined) {
+      if (!net.connected || !net.room) {
         hud.message('NO ARENA SERVER', 'Free-for-All needs the game server', 2.2, '#ff4a4a')
         setTimeout(() => g === gen && exitToHub(), 1800)
         return
       }
-      attach(joined.room, joined.relayRoomId)
+      ui?.ffaPanel({ title: 'Free-for-All', line: 'Entering the arena…', buttons: [{ label: 'Leave', onTap: () => exitToHub() }] })
+      attach(net.room)
+      // No spawn (an old server without the arena, a stuck server): back out rather than wait forever.
+      setTimeout(() => {
+        if (g !== gen || phase !== 'joining' || me) return // `me`: in, just not drawn yet (a hidden tab)
+        console.warn(`[ffa] no spawn after ${NET.ffaSpawnWait} s; leaving`, { roster: room?.state?.ffa?.size ?? 0, me: !!me })
+        closeRoom()
+        hud.message("COULDN'T JOIN", 'The arena did not start · try again', 2.2, '#ff4a4a')
+        setTimeout(() => g + 1 === gen && exitToHub(), 1800)
+      }, NET.ffaSpawnWait * 1000)
     },
     // Back to the Hub (or another mode): leave the room, park every remote tank, no summary.
     stop() {
@@ -514,18 +512,28 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
         hud.setFfa(null)
         return
       }
+      // The world room dropped (net.js reconnects into a new one): this visit is over.
+      if (room !== net.room) {
+        hud.message('DISCONNECTED', 'Lost the arena server', 2, '#ff4a4a')
+        summary()
+        return
+      }
       const now = performance.now()
 
       // Me: spawn / respawn, armour and death come from the server.
       if (me) {
         if (me.alive && me.life !== myLife) onSpawn()
-        else if (phase === 'playing') {
+        else if (phase === 'joining' && !me.alive) {
+          // Destroyed before this page drew its first arena frame (a hidden tab): a death like any other.
+          myLife = me.life
+          onDestroyed()
+        } else if (phase === 'playing') {
           if (player.alive) player.hp = Math.min(player.maxHp, me.hp)
           if (player.alive && !me.alive) onDestroyed()
         }
         if (phase === 'dead' && wantRespawn && now - askAt > 500) {
           askAt = now
-          send('respawn')
+          send('ffaRespawn')
         }
       }
       // Which tanks are drawn.
@@ -570,12 +578,12 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
         if (key !== lastPoseKey) {
           lastPoseKey = key
           lastPoseAt = now
-          send('pose', msg)
+          send('ffaPose', msg)
         }
       }
       if (hits.size && now - hitAt >= FFA.hitFlushMs) {
         hitAt = now
-        for (const [target, amount] of hits) if (amount > 0) send('hit', { target, amount: Math.round(amount * 100) / 100 })
+        for (const [target, amount] of hits) if (amount > 0) send('ffaHit', { target, amount: Math.round(amount * 100) / 100 })
         hits.clear()
       }
 
@@ -584,12 +592,12 @@ export function createFfa({ state, player, scene, hud, weapons, profile, project
       let leader = null
       let ahead = 0
       const mine = me?.kills ?? 0
-      for (const s of room.state.players.values()) {
+      for (const s of room.state.ffa.values()) {
         if (s !== me && s.kills > mine) ahead++
         if (!leader || s.kills > leader.kills) leader = s
       }
       hud.setFfa({
-        players: room.state.players.size,
+        players: room.state.ffa.size,
         rank: ahead + 1,
         kills: mine,
         streak,

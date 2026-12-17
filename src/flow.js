@@ -94,13 +94,13 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
       })
     },
 
-    // Free-for-All: straight into this Hub room's arena (pending: a room an invite already joined).
-    startFfa(pending = null) {
+    // Free-for-All: straight into this Hub room's arena.
+    startFfa() {
       return move(() => {
         ui.closeModes()
         shop?.close()
         setArea('arena')
-        game.startFfa(pending)
+        game.startFfa()
       })
     },
 

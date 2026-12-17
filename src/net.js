@@ -14,7 +14,6 @@ export const net = {
   hydrated: false, // the server answered with progress / noProgress: saving is allowed
   videoProgress: {}, // item id -> videos watched (server-owned)
   leaderboard: { boards: { wins: [], best: [] }, ranks: { wins: null, best: null } },
-  pendingFfa: null, // { room, relayRoomId }: a Free-for-All arena the page was opened into (invite)
 }
 
 const boardListeners = new Set()
@@ -79,14 +78,11 @@ function scheduleSave() {
 }
 
 // --- Connection --------------------------------------------------------------
-let worldInviteId = '' // what Boxity's invites point at while no Free-for-All room overrides it
-let ffaInviteId = ''
 function attach(room, relayRoomId = '') {
   net.room = room
   net.connected = true
-  // Friends' invites and the game page's Join button land in this room (or the Free-for-All being played).
-  worldInviteId = relayRoomId ? `${relayRoomId}~${room.roomId}` : room.roomId
-  updateRoom(ffaInviteId || worldInviteId)
+  // Friends' invites and the game page's Join button land in this room (its Free-for-All arena too).
+  updateRoom(relayRoomId ? `${relayRoomId}~${room.roomId}` : room.roomId)
   room.onMessage('videoProgress', (p) => (net.videoProgress = p && typeof p === 'object' ? p : {}))
   room.onMessage('videoItemResult', (r) => {
     if (r?.ok && r.id) net.videoProgress = { ...net.videoProgress, [r.id]: r.progress ?? 0 }
@@ -128,8 +124,7 @@ function attach(room, relayRoomId = '') {
     if (net.room !== room) return
     net.room = null
     net.connected = net.hydrated = false
-    worldInviteId = ''
-    updateRoom(ffaInviteId)
+    updateRoom('')
     setTimeout(connect, 3000) // keep trying; local play is unaffected meanwhile
   })
 }
@@ -220,11 +215,7 @@ async function connect() {
     const where = wanted ? await locateRoom(wanted).catch(() => null) : null
     if (where) {
       try {
-        const room = await new Client(where.endpoint).joinById(where.roomId, { ...id, ...joinPresence() })
-        // An invite into a Free-for-All arena: ffa.js takes that room over (main.js); the world room
-        // (the save) is still joined by matchmaking below.
-        if (room.name !== 'ffa') return void attach(room, where.relayRoomId)
-        net.pendingFfa = { room, relayRoomId: where.relayRoomId }
+        return void attach(await new Client(where.endpoint).joinById(where.roomId, { ...id, ...joinPresence() }), where.relayRoomId)
       } catch (err) {
         console.info('[net] that room is gone; matchmaking instead', err?.message ?? err)
       }
@@ -243,40 +234,17 @@ async function connect() {
 // --- Free-for-All (ffa.js) ---------------------------------------------------------------------
 export const canPlayOnline = () => canConnect()
 
-// Joins this Hub room's Free-for-All arena (created by the first one in), beside the world room (which
-// keeps the save). Resolves { room, relayRoomId } or null when the server can't be reached; never rejects.
-export async function joinFfa(options) {
-  if (!canConnect()) return null
-  try {
-    const id = identity()
-    const { endpoint, relayRoomId } = NET.serverUrl ? { endpoint: NET.serverUrl, relayRoomId: '' } : await resolveServerEndpoint(id.userId)
-    const room = await new Client(endpoint).joinOrCreate('ffa', { ...id, ...joinPresence(), hub: net.room?.roomId ?? '', ...options })
-    return { room, relayRoomId }
-  } catch (err) {
-    console.warn('[net] could not join a Free-for-All', err?.message ?? err)
-    return null
-  }
-}
-// How many others in this Hub room are in its Free-for-All arena now (their world-room pose area is 'ffa').
+// Free-for-All runs inside the world room (its `ffa` roster and `ffa*` messages; ffa.js): Bloxity's
+// matchmaker pins each player to one room, so a second room's join never completes on hosting.
+// How many others in this Hub room are in its Free-for-All arena now.
 export function ffaCount() {
   let n = 0
   try {
-    net.room?.state?.players?.forEach((p, sid) => sid !== net.room.sessionId && p.area === 'ffa' && n++)
+    net.room?.state?.ffa?.forEach((_, sid) => sid !== net.room.sessionId && n++)
   } catch {
     // No roster yet.
   }
   return n
-}
-// Boxity invites point at the Free-for-All room while one is being played (id '' = back to the world room).
-export function setFfaInvite(room, relayRoomId = '') {
-  ffaInviteId = room ? (relayRoomId ? `${relayRoomId}~${room.roomId}` : room.roomId) : ''
-  updateRoom(ffaInviteId || worldInviteId)
-}
-// An invite opened the page in a Free-for-All arena (see connect): the room, once, for ffa.js.
-export function takePendingFfa() {
-  const p = net.pendingFfa
-  net.pendingFfa = null
-  return p
 }
 
 // Starts the link. Resolves once the server's save has been applied, or after NET.loadWait seconds

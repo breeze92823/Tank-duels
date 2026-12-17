@@ -358,8 +358,8 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard, de
 
   // --- Free-for-All (ffa.js) ---
   const ffa = createFfa({ state, player, scene, hud, weapons, profile, project, death, engines })
-  // Into this Hub room's Free-for-All arena (pending: a room an invite already joined, net.js).
-  function startFfa(pending = null) {
+  // Into this Hub room's Free-for-All arena.
+  function startFfa() {
     state.deathHold = false
     death?.hide()
     death?.resetRun()
@@ -376,7 +376,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard, de
     state.slowT = 0
     state.timeScale = 1
     state.phaseT = 0
-    ffa.start(pending)
+    ffa.start()
   }
 
   // The duel is settled: pay it, then the results screen waits for the player.

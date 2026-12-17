@@ -1142,6 +1142,7 @@ export const NET = {
   saveDebounce: 2, // s after the last change before a save is sent
   saveMaxWait: 10, // s: a steady stream of changes is still saved this often
   loadWait: 6, // s the first screen waits for the server's save before playing on the local one
+  ffaSpawnWait: 8, // s after `ffaJoin` for the server's first spawn before giving up (back to the Hub)
 }
 
 // --- Shared Hub (remotePlayers.js, net.js) ---------------------------------------------

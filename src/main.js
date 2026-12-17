@@ -31,7 +31,7 @@ import { createChatBubble } from './chatBubble.js'
 import { knobs, onKnobs } from './events.js'
 import { createGame } from './game.js'
 import { createProfile } from './profile.js'
-import { earnVideoItem, initNet, net, takePendingFfa, onChat, onLeaderboard, saveNow, sendAvatar, sendChat, sendEmote, sendLook, sendPose } from './net.js'
+import { earnVideoItem, initNet, net, onChat, onLeaderboard, saveNow, sendAvatar, sendChat, sendEmote, sendLook, sendPose } from './net.js'
 import { createRemotePlayers } from './remotePlayers.js'
 import { myCountry, refreshMyCountry } from './country.js'
 import { createVideoItems } from './videoItems.js'
@@ -442,11 +442,7 @@ await netReady
 game.ffa.bind({ ui: hubUi, exitToHub: () => flow.enterHub() })
 if (profile.data.tutorialDone) {
   flow.enterHub({ instant: true })
-  // Opened from a friend's invite into a Free-for-All arena (net.js): straight in.
-  const invite = takePendingFfa()
-  if (invite) flow.startFfa(invite)
 } else {
-  takePendingFfa()?.room.leave() // boot camp first
   flow.enterTutorial()
   tutorial.start()
 }
