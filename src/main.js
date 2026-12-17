@@ -718,7 +718,7 @@ renderer.setAnimationLoop(() => {
   // Boxity banners follow the screen that is showing: only a panel (shop / picker) or the results screen
   // may carry them; whenever the tank is being driven (Hub, lobby, battle, range) it is 'gameplay' = no
   // banners. An emote ends when the tank moves.
-  bloxity.adScreen(game.state.phase === 'results' ? 'results' : flow.area === 'hub' && (shop.isOpen || hubUi.modalOpen) ? 'panel' : 'gameplay')
+  bloxity.adScreen(game.state.phase === 'results' ? 'results' : flow.area === 'hub' && shop.isOpen && !hubUi.modalOpen ? 'panel' : 'gameplay')
   if (emotes.playing) {
     const v = player.body.linvel()
     if (Math.hypot(v.x, v.z) > 3 || !player.alive) {

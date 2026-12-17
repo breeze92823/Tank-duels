@@ -18,6 +18,6 @@ notApplicable:
 
 - Server: `../Tank-duels-backend` (Colyseus). Needs the hosting variables BLOXITY_API_URL / BLOXITY_GAME_ID /
   BLOXITY_GAME_SLUG / BLOXITY_REPORT_TOKEN (Legion injects them); without them every report is a no-op.
-- Ad screens: `panel` (shop / picker / leaderboard), `results`, and `gameplay` (no banners) whenever the tank is driven: Hub, Free-for-All arena, battles, Test Range (declared in main.js).
+- Ad screens: `panel` (shops only; the Launch Pad picker is `gameplay` so banners never cover it), `results`, and `gameplay` (no banners) whenever the tank is driven: Hub, Free-for-All arena, battles, Test Range (declared in main.js).
 - Auth: the client sends `Legion.SDK.auth.getToken()`; the server verifies it with Boxity and uses only the
   returned `user._id` as the account id (never an id the client claims).
