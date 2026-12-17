@@ -50,7 +50,7 @@ jobs:
 
       - name: Build
         # VITE_DEV_MODE is deliberately unset so deployed builds use the real Bloxity SDK/CDN.
-        # No server URL: built games always reach Bowling-roll-backend through the
+        # No server URL: built games always reach Tank-duels-backend through the
         # Bloxity matchmaker (Legion.SDK.net.resolveEndpoint in src/bloxity.js).
         run: |
           if [ "${{ steps.channel.outputs.channel }}" = "prod" ]; then
