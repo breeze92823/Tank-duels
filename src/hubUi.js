@@ -23,10 +23,10 @@ function onTap(e, fn) {
 const MODES = [
   { id: 'duel', name: 'Duel', icon: '⚔️', live: true, unit: 'Duel' },
   { id: 'botHunt', name: 'Bot Hunt', icon: '🤖', live: true, unit: 'Stage' },
-  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: false, blurb: 'Everyone vs everyone on a big shrinking map.' },
+  { id: 'ffa', name: 'Free-for-All', icon: '💥', live: true, blurb: 'Last tank standing · 2-8 players' },
 ]
 
-export function createHubUi({ onInteract } = {}) {
+export function createHubUi({ onInteract, onLeaderboard } = {}) {
   const root = el('div', 'hubui')
   document.body.appendChild(root)
 
@@ -49,6 +49,69 @@ export function createHubUi({ onInteract } = {}) {
     if (e.code === 'Enter' || e.code === 'NumpadEnter') pickerHandlers?.onPick('duel', false, pickLevel)
     else if (e.code === 'ArrowLeft' || e.code === 'ArrowRight') stepLevel?.(e.code === 'ArrowLeft' ? -1 : 1)
     else if (e.code === 'Backspace') pickerHandlers?.onClose()
+  })
+
+  // --- Free-for-All panel (lobby / spectating; ffaPanel) -----------------------------------------
+  const ffaEl = el('div', 'hub-ffa hidden', `<div class="title outlined"></div><div class="line outlined"></div><div class="btns"></div>`)
+  root.appendChild(ffaEl)
+  ffaEl.addEventListener('pointerdown', (e) => e.stopPropagation())
+  let ffaKey = ''
+  let ffaButtons = []
+
+  // --- Leaderboard stand-in (Hub only, offline; Boxity draws the real button + panel; data from net.js) -----------------------------------------------
+  const BOARDS = [
+    { id: 'wins', name: 'Wins', unit: 'Wins' },
+    { id: 'best', name: 'Best Duel', unit: 'Duel' },
+  ]
+  const board = el('div', 'hub-modal board hidden', `<div class="card"><div class="title outlined">Leaderboard</div><div class="tabs"></div><div class="rows"></div><div class="mine"></div><button class="back tap" type="button">Back</button></div>`)
+  root.appendChild(board)
+  board.addEventListener('pointerdown', (e) => e.stopPropagation())
+  let boardData = { boards: {}, ranks: {} }
+  let boardTab = 'wins'
+  let boardOnline = false
+  const tabs = board.querySelector('.tabs')
+  for (const b of BOARDS) {
+    const t = el('button', 'tab tap', b.name)
+    t.type = 'button'
+    t.dataset.id = b.id
+    onTap(t, () => ((boardTab = b.id), renderBoard()))
+    tabs.appendChild(t)
+  }
+  function renderBoard() {
+    for (const t of tabs.children) t.classList.toggle('on', t.dataset.id === boardTab)
+    const def = BOARDS.find((b) => b.id === boardTab)
+    const rows = boardData.boards?.[boardTab] ?? []
+    const box = board.querySelector('.rows')
+    box.innerHTML = ''
+    if (!rows.length) box.appendChild(el('div', 'empty', boardOnline ? 'No scores yet. Win a duel to get on the board!' : 'Offline: the leaderboard needs the game server.'))
+    rows.forEach((r, i) => {
+      const row = el('div', `row${i < 3 ? ` top${i + 1}` : ''}`)
+      row.appendChild(el('span', 'pos', i < 3 ? ['🥇', '🥈', '🥉'][i] : `#${i + 1}`))
+      const name = el('span', 'who')
+      name.textContent = r.name // player-chosen: text only
+      row.appendChild(name)
+      row.appendChild(el('b', 'val', formatCoins(r.value)))
+      box.appendChild(row)
+    })
+    const rank = boardData.ranks?.[boardTab]
+    board.querySelector('.mine').textContent = rank ? `Your rank: #${rank} in ${def.name}` : boardOnline ? 'Sign in and win a duel to get ranked.' : ''
+  }
+  const closeBoard = () => board.classList.add('hidden')
+  const openBoard = () => {
+    renderBoard()
+    board.classList.remove('hidden')
+    board.querySelector('.card').classList.remove('in')
+    void board.offsetWidth
+    board.querySelector('.card').classList.add('in')
+    document.exitPointerLock?.()
+  }
+  onTap(board.querySelector('.back'), closeBoard)
+  onTap(board, (ev) => ev.target === board && closeBoard())
+  window.addEventListener('keydown', (e) => {
+    if (e.repeat || !document.body.classList.contains('in-hub') || document.body.classList.contains('shopping')) return
+    // L: Boxity's own leaderboard panel (its trophy button does the same); this list is only the offline stand-in.
+    if (e.code === 'KeyL' && picker.classList.contains('hidden')) board.classList.contains('hidden') ? onLeaderboard?.() || openBoard() : closeBoard()
+    else if ((e.code === 'Backspace' || e.code === 'Escape') && !board.classList.contains('hidden')) closeBoard()
   })
 
   // --- Test Range panel (top right, under the score) -------------------------------------------
@@ -94,7 +157,18 @@ export function createHubUi({ onInteract } = {}) {
       for (const m of MODES) {
         const card = el('div', `mode${m.live ? '' : ' locked'}`)
         const mi = info.modes?.[m.id]
-        if (m.live && mi) {
+        if (m.id === 'ffa' && mi) {
+          // Free-for-All: no levels; matched with players of your Power band. Needs the game server.
+          card.innerHTML = `<div class="icon">${m.icon}</div><div class="name outlined">${m.name}</div><div class="blurb">${m.blurb}</div><div class="power even"><span class="you"></span><span class="foe"></span></div><div class="reward"></div><button class="play tap" type="button"></button>`
+          card.querySelector('.you').textContent = `You ⚡${formatCoins(info.yourPower)}`
+          card.querySelector('.foe').textContent = `vs ${mi.bandText}`
+          card.querySelector('.reward').innerHTML = `1st pays <b>${formatCoins(mi.reward)}</b> coins + <b>1 Win</b> · kills pay too`
+          const play = card.querySelector('.play')
+          play.textContent = mi.online ? 'Play' : 'Offline'
+          play.disabled = !mi.online
+          if (!mi.online) card.querySelector('.blurb').textContent = 'Needs the game server: try again in a moment'
+          onTap(play, (ev) => mi.online && handlers.onPick(m.id, ev.pointerType === 'mouse', 0))
+        } else if (m.live && mi) {
           // A level / stage stepper (1..top, starts at top; the arrow keys step the Duel card).
           card.innerHTML = `<div class="icon">${m.icon}</div><div class="stepper"><button class="step tap" type="button" aria-label="Easier">◀</button><div class="name outlined"></div><button class="step tap" type="button" aria-label="Harder">▶</button></div><div class="blurb"></div><div class="power"><span class="you"></span><span class="foe"></span></div><div class="reward"></div><button class="play tap" type="button">Play</button>`
           let lvl = 1
@@ -137,6 +211,33 @@ export function createHubUi({ onInteract } = {}) {
       picker.classList.add('hidden')
       pickerHandlers = null
     },
+    // Free-for-All panel (lobby, spectating): { title, line, buttons: [{ label, onTap(viaPointer), primary }] }
+    // or null. Not modal: the tank can still drive round the arena while it waits.
+    ffaPanel(p) {
+      ffaEl.classList.toggle('hidden', !p)
+      if (!p) {
+        ffaKey = ''
+        return
+      }
+      ffaEl.querySelector('.title').textContent = p.title
+      ffaEl.querySelector('.line').textContent = p.line
+      const key = p.buttons.map((b) => b.label).join('|')
+      if (key === ffaKey) {
+        ffaButtons = p.buttons
+        return
+      }
+      ffaKey = key
+      ffaButtons = p.buttons
+      const box = ffaEl.querySelector('.btns')
+      box.innerHTML = ''
+      p.buttons.forEach((b, i) => {
+        const btn = el('button', `tap${b.primary ? ' primary' : ''}`)
+        btn.type = 'button'
+        btn.textContent = b.label
+        onTap(btn, (ev) => ffaButtons[i]?.onTap(ev.pointerType === 'mouse'))
+        box.appendChild(btn)
+      })
+    },
     // The Test Range panel. handlers: { onTry(line), onExit(viaPointer) }; null hides it.
     showRange(handlers, touch) {
       rangeHandlers = handlers
@@ -169,8 +270,16 @@ export function createHubUi({ onInteract } = {}) {
       put('h', String(s.hits))
     },
 
+    // { boards: { wins, best: [{ name, value }] }, ranks: { wins, best }, online } from net.js.
+    setLeaderboard(data, online) {
+      boardData = data
+      boardOnline = online
+      if (!board.classList.contains('hidden')) renderBoard()
+    },
+    closeLeaderboard: closeBoard,
+
     get modalOpen() {
-      return !picker.classList.contains('hidden')
+      return !picker.classList.contains('hidden') || !board.classList.contains('hidden')
     },
 
     // Fade to black, run fn while black, fade back. Resolves when clear again.

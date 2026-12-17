@@ -1044,6 +1044,9 @@ export const PAINTS = {
   crimson: { name: 'Crimson', cost: 4000, hull: '#b33a32', dark: '#7d2420', light: '#d4574c', flag: ['#1d1d1d', '#e8b923', '#ff4a3a'] },
   jungle: { name: 'Jungle', cost: 6000, hull: '#3f7a3a', dark: '#2a5526', light: '#7fb04a', flag: ['#1f4a1c', '#ff9f1c', '#ffe066'] },
   royal: { name: 'Royal Gold', cost: 12000, hull: '#e2b33c', dark: '#a87a16', light: '#f6d77a', flag: ['#5b2a86', '#e2b33c', '#ffffff'] },
+  // Video-only paints: earned with Boxity video items (backend videoRewards.ts), never bought.
+  videogold: { name: 'Golden Tank', cost: 0, video: true, hull: '#f0c030', dark: '#b8860b', light: '#ffe680', flag: ['#7a4a00', '#fff2a8', '#ffffff'] },
+  platinum: { name: 'Platinum', cost: 0, video: true, hull: '#cfd8e3', dark: '#8896a8', light: '#f4f8ff', flag: ['#3a4a66', '#9fe8ff', '#ffffff'] },
 }
 export const DEFAULT_PAINT = 'olive'
 
@@ -1130,13 +1133,56 @@ export const MATCH = {
   roundTime: 180, // s
 }
 
+// --- Game server (net.js) ------------------------------------------------------------
+// Colyseus room "world" of Tank-duels-backend: the player's save lives ONLY there (the browser keeps
+// nothing). On Bloxity the SDK resolves the endpoint; locally set
+// VITE_SERVER_URL (e.g. ws://localhost:2567), otherwise the game plays with progress that lasts the page.
+export const NET = {
+  serverUrl: import.meta.env?.VITE_SERVER_URL || '',
+  saveDebounce: 2, // s after the last change before a save is sent
+  saveMaxWait: 10, // s: a steady stream of changes is still saved this often
+  loadWait: 6, // s the first screen waits for the server's save before playing on the local one
+}
+
+// --- Shared Hub (remotePlayers.js, net.js) ---------------------------------------------
+// The other players in the room are drawn in the Hub as tanks (their paint, Mk kits, guns, Bloxity crew,
+// emotes and chat). Visual only: no physics, no damage. `maxShown` per graphics preset = the nearest N.
+export const HUB_PRESENCE = {
+  poseHz: 10, // own pose updates sent per second while in the Hub
+  delayMs: 140, // remote tanks are drawn this far in the past, between two received poses
+  maxShown: { Low: 3, Medium: 4, High: 8, Ultra: 12 }, // each remote tank costs ~46 draw calls up close (measured)
+  crewRange: 32, // m: a remote crew (7 draw calls) hides beyond this
+  wheelLodRange: 35, // m: beyond this a remote tank's wheels are one merged mesh
+  labelRange: 60, // m: name tags hide beyond this
+}
+
+// --- Free-for-All (ffa.js; the server's constants.ts FFA owns the match rules) ---------------------
+// Last tank standing, 2-8 real players in the arena, a shrinking safe zone. The server owns armour,
+// deaths, the zone and the placings; this client simulates only its own tank, reports its hits and
+// draws the others as solid kinematic tanks from their poses.
+export const FFA = {
+  maxPlayers: 8, // = server FFA.maxPlayers
+  minPlayers: 2,
+  spawnRing: 46, // = server FFA.spawnRing: slot i at angle (i + 0.5) / maxPlayers turns, facing the centre
+  // Power bands for matchmaking (only players of one band meet): band = how many of these your Power reaches.
+  bands: [1500, 2500, 4000, 7000, 12000], // 6 bands = server FFA.bands
+  poseHz: 15, // own pose sent per second in a match (the Hub sends 10)
+  delayMs: 120, // other tanks are drawn this far in the past, eased between received poses
+  hitFlushMs: 100, // hits on one tank are summed and sent at most this often
+  // Pay, as shares of duelReward(your top duel level): per kill, and by place (1st, 2nd, ...; the last
+  // entry for every place below). 1st also pays +winWins Wins.
+  pay: { kill: 0.3, place: [1.5, 0.7, 0.5, 0.35, 0.25], winWins: 1 },
+  zoneColor: '#ff4a3a',
+  // Support items whose active part would change armour on this client only (the server owns it):
+  // not usable in a match.
+  blockedSupport: ['repair', 'shield'],
+}
+
 // --- Game flow (game.js) -------------------------------------------------------------
 export const GAME = {
   respawnDelay: 3.2, // s from being destroyed to the next round attempt
   roundIntro: 2.2,
   roundOutro: 3.5,
-  storageKey: 'tank-duels-v2', // profile.js
-  legacyStorageKey: 'tank-duels-v1', // the pre-Coins save, migrated once (left in place)
 }
 
 // --- Economy (profile.js, game.js) ---------------------------------------------------

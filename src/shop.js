@@ -257,6 +257,7 @@ export function createShop({ profile, onBuy, onPreview, onClose, onDrag, onTryWe
     let btn
     if (worn) btn = `<button class="buy maxed" type="button" disabled>Equipped</button>`
     else if (owned) btn = `<button class="buy tap" type="button">Equip</button>`
+    else if (p.video) btn = `<button class="buy maxed" type="button" disabled>🎬 Video reward</button>`
     else btn = `<button class="buy tap${profile.data.coins < p.cost ? ' short' : ''}" type="button"><span class="price">${coins(p.cost)}</span></button>`
     card.innerHTML = `<div class="swatch tap"><i style="background:${p.hull}"></i><i style="background:${p.dark}"></i><i style="background:${p.light}"></i><s style="background:linear-gradient(90deg, ${p.flag[1]} 0 22%, ${p.flag[0]} 22%)"></s></div><div class="name outlined">${p.name}</div>${btn}`
     card.querySelector('.swatch').addEventListener('pointerdown', (e) => {

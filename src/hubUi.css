@@ -402,3 +402,135 @@ body.in-hub .touch-btn.zoom {
 /* Boss duel (Phase 2 milestone 6): the Duel card turns gold on a boss level. */
 .hub-modal .mode.boss { box-shadow: 0 0 0 3px #e2b33c, 0 0 18px rgba(226, 179, 60, 0.45); }
 .hub-modal .mode.boss .name { color: #ffd23f; }
+
+/* --- Leaderboard stand-in (hubUi.js): shown only where Boxity cannot draw its own --- */
+.hub-modal.board .card {
+  width: min(460px, 94vw);
+  max-height: 90dvh;
+}
+.board .tabs {
+  display: flex;
+  gap: 8px;
+}
+.board .tab {
+  min-height: 44px;
+  padding: 6px 16px;
+  border-radius: 14px;
+  border: 2px solid rgba(255, 210, 63, 0.6);
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font: 600 clamp(14px, 2.2vmin, 18px) 'Fredoka', system-ui, sans-serif;
+}
+.board .tab.on {
+  background: #ffd23f;
+  color: #2a2200;
+}
+.board .rows {
+  width: 100%;
+  min-height: 120px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.board .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.08);
+  font-size: clamp(15px, 2.4vmin, 20px);
+}
+.board .row.top1 {
+  background: rgba(255, 210, 63, 0.22);
+}
+.board .row .pos {
+  min-width: 2.2em;
+  text-align: center;
+  opacity: 0.85;
+}
+.board .row .who {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.board .row .val {
+  color: #ffd23f;
+}
+.board .empty {
+  margin: auto;
+  padding: 18px;
+  text-align: center;
+  opacity: 0.75;
+}
+.board .mine {
+  min-height: 1.3em;
+  color: #9fe8a8;
+  font-weight: 600;
+}
+
+/* --- Free-for-All panel (lobby / spectating; bottom centre, between the touch clusters) ------------ */
+.hub-ffa {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-b) + clamp(100px, 17vh, 150px)); /* above the weapon hotbar and armour bar */
+  transform: translateX(-50%);
+  width: min(360px, 46vw);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(28, 30, 38, 0.82);
+  border: 2px solid #ff8a5a;
+  text-align: center;
+}
+.hub-ffa.hidden {
+  display: none;
+}
+.hub-ffa .title {
+  font-weight: 700;
+  font-size: clamp(16px, 2.6vmin, 20px);
+  color: #ff8a5a;
+}
+.hub-ffa .line {
+  font-weight: 600;
+  font-size: clamp(14px, 2.2vmin, 17px);
+}
+.hub-ffa .btns {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  margin-top: 4px;
+}
+.hub-ffa button {
+  flex: 1;
+  min-height: 44px;
+  border: 0;
+  border-radius: 12px;
+  font: 700 15px 'Fredoka', system-ui, sans-serif;
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+}
+.hub-ffa button.primary {
+  background: linear-gradient(#ffe25a, #f4b000);
+  color: #3a2600;
+}
+/* Portrait phones: wider, above the joystick and the fire button. */
+@media (orientation: portrait) and (max-width: 640px) {
+  .hub-ffa { width: min(300px, 64vw); bottom: calc(var(--safe-b) + 36vh); }
+}
+/* Short landscape phones: one row. */
+@media (max-height: 430px) {
+  .hub-ffa { flex-direction: row; flex-wrap: wrap; justify-content: center; width: min(420px, 52vw); padding: 6px 8px; }
+  .hub-ffa .btns { width: auto; margin: 0; }
+}
+.hub-modal .play:disabled {
+  background: rgba(255, 255, 255, 0.15);
+  box-shadow: none;
+  color: rgba(255, 255, 255, 0.6);
+}

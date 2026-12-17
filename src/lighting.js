@@ -193,6 +193,10 @@ export function createLighting(scene, renderer, preset) {
     toggleDayNight() {
       target = target === 1 ? 0 : 1
     },
+    // A Boxity event's time of day (events.js).
+    setNight(on) {
+      target = on ? 1 : 0
+    },
     setShadows(next) {
       sun.castShadow = next.shadows
       if (sun.shadow.mapSize.x !== next.shadowMap) {

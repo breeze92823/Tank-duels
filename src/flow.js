@@ -5,10 +5,12 @@
 //   boot camp --done--> Hub --Launch Pad: Duel--> duel ... results --Hub--> Hub
 //                                                         \--Next/Retry--> next duel
 //                       Hub --Test Range booth--> Test Range --Exit--> Hub (on that booth's pad)
+//                       Hub --Launch Pad: Free-for-All--> lobby (arena) -> match -> results --Hub / Play again
 import { duelLineup, fmtLineup, huntStage, isBossLevel, teamPower } from './loadout.js'
 import { BOSS, HUNT } from './config.js'
 import { duelReward, huntReward } from './economy.js'
 import { isTouchUi } from './touch.js'
+import { ffaBandText, ffaWinReward } from './ffa.js'
 
 // shop: the stall shop (shop.js); onStallOpen(zone, viaPointer) opens it.
 // range: the Test Range (range.js); onRangeEnter / onRangeExit set up and undo its panel and Try.
@@ -91,6 +93,16 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
       })
     },
 
+    // Free-for-All: a lobby in the arena (pending: a room an invite already joined).
+    startFfa(pending = null) {
+      return move(() => {
+        ui.closeModes()
+        shop?.close()
+        setArea('arena')
+        game.startFfa(pending)
+      })
+    },
+
     startHunt(stage) {
       return move(() => {
         ui.closeModes()
@@ -126,12 +138,14 @@ export function createFlow({ game, hub, arena, range, yard, hud, ui, clouds, sho
                   return { enemies: `${h.count} tanks in ${h.waves.length} waves`, boss: h.boss, enemyPower: h.power, reward: huntReward(S), stars: game.profile?.data.hunt.stars[S] ?? 0 }
                 },
               },
+              ffa: { online: game.ffa.online(), bandText: ffaBandText(player.power), reward: ffaWinReward(game.nextLevel) },
             },
           },
           {
             onPick: (id, viaPointer, level) => {
               if (id === 'duel') flow.startDuel(level)
               else if (id === 'botHunt') flow.startHunt(level)
+              else if (id === 'ffa') flow.startFfa()
             },
             onClose: () => ui.closeModes(),
           },

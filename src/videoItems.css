@@ -1,0 +1,200 @@
+/* Video items (videoItems.js): a Hub button bottom right, the gift list, and the offer popup at the side. */
+.vid-btn {
+  position: fixed;
+  right: calc(env(safe-area-inset-right, 0px) + 12px);
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 22px;
+  border: 3px solid #ffd23f;
+  background: rgba(24, 26, 34, 0.88);
+  color: #fff;
+  font: 700 clamp(15px, 2.4vmin, 20px) 'Fredoka', system-ui, sans-serif;
+  touch-action: none;
+  cursor: pointer;
+}
+.vid-btn.hidden,
+.vid-modal.hidden,
+.vid-popup.hidden {
+  display: none;
+}
+.vid-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.45);
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.vid-modal .card {
+  width: min(480px, 94vw);
+  max-height: 90dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: clamp(12px, 2.6vmin, 22px);
+  border-radius: 24px;
+  background: linear-gradient(rgba(40, 44, 58, 0.97), rgba(24, 26, 34, 0.97));
+  border: 3px solid #ffd23f;
+  box-shadow: 0 10px 0 rgba(0, 0, 0, 0.35);
+}
+.vid-modal .title {
+  font-weight: 700;
+  font-size: clamp(24px, 5vmin, 40px);
+  color: #ffd23f;
+}
+.vid-modal .sub,
+.vid-modal .note {
+  font-size: clamp(13px, 2.3vmin, 17px);
+  opacity: 0.85;
+  min-height: 1.2em;
+  text-align: center;
+}
+.vid-modal .note {
+  color: #ffd2a0;
+}
+.vid-modal .list {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vid-modal .row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 2px solid rgba(255, 210, 63, 0.35);
+}
+.vid-modal .row.best {
+  border-color: #ffd23f;
+  background: rgba(255, 210, 63, 0.14);
+}
+.vid-modal .icon,
+.vid-popup .icon {
+  font-size: clamp(28px, 5vmin, 40px);
+  width: 1.5em;
+  text-align: center;
+}
+.vid-modal .info {
+  flex: 1;
+  min-width: 0;
+}
+.vid-modal .name {
+  font-weight: 700;
+  font-size: clamp(15px, 2.6vmin, 20px);
+}
+.vid-modal .name em {
+  margin-left: 6px;
+  padding: 1px 7px;
+  border-radius: 8px;
+  background: #ffd23f;
+  color: #2a2200;
+  font-size: 0.65em;
+  font-style: normal;
+  -webkit-text-stroke: 0;
+  text-shadow: none;
+}
+.vid-modal .desc {
+  font-size: clamp(12px, 2vmin, 15px);
+  opacity: 0.8;
+}
+.vid-modal .bar {
+  margin-top: 4px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+.vid-modal .bar i {
+  display: block;
+  height: 100%;
+  background: #7dff8a;
+}
+.vid-modal .go,
+.vid-modal .back {
+  min-width: 96px;
+  min-height: 44px;
+  padding: 6px 14px;
+  border-radius: 14px;
+  border: 3px solid #fff;
+  background: #d98a14;
+  color: #fff;
+  font: 700 clamp(14px, 2.4vmin, 18px) 'Fredoka', system-ui, sans-serif;
+  touch-action: none;
+  cursor: pointer;
+}
+.vid-modal .back {
+  background: #3a7bd5;
+}
+.vid-modal .go:disabled {
+  background: #555;
+  border-color: #888;
+  cursor: default;
+}
+.vid-modal .empty {
+  padding: 18px;
+  text-align: center;
+  opacity: 0.75;
+}
+/* The offer: at the side, clear of the centre, the controls and Boxity's toolbar (top left). */
+.vid-popup {
+  position: fixed;
+  left: calc(env(safe-area-inset-left, 0px) + 10px);
+  top: 44%;
+  z-index: 21;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: 18px;
+  border: 3px solid #ffd23f;
+  background: rgba(24, 26, 34, 0.94);
+  color: #fff;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  animation: vidpop 0.35s cubic-bezier(0.25, 1.6, 0.5, 1);
+}
+@keyframes vidpop {
+  from { transform: translateX(-30px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.vid-popup .txt {
+  display: flex;
+  flex-direction: column;
+  cursor: pointer;
+  touch-action: none;
+}
+.vid-popup .txt b {
+  font-size: clamp(14px, 2.4vmin, 18px);
+}
+.vid-popup .txt span {
+  font-size: clamp(12px, 2vmin, 15px);
+  color: #7dff8a;
+  font-weight: 700;
+}
+.vid-popup .icon,
+.vid-popup .x {
+  touch-action: none;
+  cursor: pointer;
+}
+.vid-popup .x {
+  min-width: 36px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: #fff;
+  font-size: 18px;
+}

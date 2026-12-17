@@ -68,6 +68,9 @@ function tint(geo, hex) {
 }
 const wheelHubGeo = mergeGeometries([tint(wheelGeo.clone(), '#6f7a8c'), tint(hubGeo.clone(), '#5d6672')])
 const wheelHubMat = new MeshStandardMaterial({ vertexColors: true, roughness: 0.5, metalness: 0.4, flatShading: true })
+// Wheel LOD (Phase 2 milestone 8): all ten road wheels merged at their places, one draw call
+// instead of ten; tank.js shows it instead of the wheels on far-off tanks.
+const wheelLodGeo = mergeGeometries([0, 1].flatMap((si) => Array.from({ length: TANK.wheelsPerSide }, (_, i) => wheelHubGeo.clone().translate((si ? 1 : -1) * TANK.wheelX, 0, TANK.wheelZ[i]))))
 const sprocketGeo = new CylinderGeometry(0.3, 0.3, 0.46, 10).rotateZ(Math.PI / 2)
 
 // --- Track belt ------------------------------------------------------------------
@@ -263,6 +266,7 @@ export function buildTankModel(colors, flagColors) {
 
   // --- Running gear ---
   const wheels = [] // [side][i] meshes
+  let wheelLod = null
   const spinners = [] // sprockets/idlers [side] -> meshes
   for (const [si, sx] of [
     [0, -1],
@@ -279,6 +283,12 @@ export function buildTankModel(colors, flagColors) {
       row.push(w)
     }
     wheels.push(row)
+    if (si === 1) {
+      wheelLod = part(root, wheelLodGeo, wheelHubMat, 0, -0.54, 0)
+      wheelLod.castShadow = false
+      wheelLod.visible = false
+      wheelLod.raycast = () => {} // damage.js finds hits on the real wheels, never on this
+    }
     const sp = []
     for (const g of [SPROCKET, IDLER]) {
       const m = part(root, sprocketGeo, steelMat, sx * TANK.wheelX, g.y, g.z)
@@ -431,6 +441,7 @@ export function buildTankModel(colors, flagColors) {
     flash,
     flashMat,
     wheels,
+    wheelLod,
     spinners,
     belts,
     treadMats,

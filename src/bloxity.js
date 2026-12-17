@@ -272,6 +272,184 @@ export function toggleCustomizer() {
   }
 }
 
+// --- Raw player events (portal -> game) ----------------------------------------------
+// fn(event, data) for every portal event (respawn_request, chat_message_sent, play_emote,
+// stop_emote, pointer_lock_changed); handlers ignore the ones they don't know.
+export function onPlayerEvent(fn) {
+  try {
+    const off = sdk()?.player?.onEvent?.(fn)
+    return typeof off === 'function' ? off : () => {}
+  } catch {
+    return () => {}
+  }
+}
+
+// Declares a platform-owned feature ('emotes', 'walks', ...). Call right after init().
+export function registerFeature(name) {
+  try {
+    sdk()?.game?.registerFeature?.(name)
+  } catch {
+    // Ignore.
+  }
+}
+
+// The API host of this environment (emote catalogue), '' when unknown.
+export function apiUrl() {
+  try {
+    return sdk()?.environment?.()?.apiUrl || ''
+  } catch {
+    return ''
+  }
+}
+
+// The player's game token for the server to verify (never an id the client makes up), '' for guests.
+export function getToken() {
+  try {
+    return authState.user ? sdk()?.auth?.getToken?.() || '' : ''
+  } catch {
+    return ''
+  }
+}
+
+// --- Ads (Boxity runs every ad itself) ------------------------------------------------
+// fn({ kind: 'midroll' | 'rewarded' }) when an ad starts / ends over the game: pause and mute.
+export function onAdBreak(onStart, onEnd) {
+  const offs = []
+  try {
+    const ads = sdk()?.ads
+    if (typeof ads?.onBreakStart === 'function') offs.push(ads.onBreakStart(onStart))
+    if (typeof ads?.onBreakEnd === 'function') offs.push(ads.onBreakEnd(onEnd))
+  } catch {
+    // No ads without the SDK.
+  }
+  return () => offs.forEach((off) => typeof off === 'function' && off())
+}
+export function adsAvailable() {
+  try {
+    return !!sdk()?.ads?.isAvailable?.()
+  } catch {
+    return false
+  }
+}
+// { status: 'completed' | 'skipped' | 'no-fill' | 'blocked' | 'error' | 'denied' | 'disabled', ... }; never rejects.
+export async function showRewarded(placement) {
+  try {
+    return (await sdk().ads.showRewarded(placement)) ?? { status: 'disabled' }
+  } catch {
+    return { status: 'disabled' }
+  }
+}
+// The screens this game has, declared once; screen(type) says which one is showing now (banners).
+export function declareScreens(screens) {
+  try {
+    sdk()?.ads?.declareScreens?.(screens)
+  } catch {
+    // Ignore.
+  }
+}
+let lastScreen = ''
+export function adScreen(type, opts) {
+  if (type === lastScreen) return
+  lastScreen = type
+  try {
+    sdk()?.ads?.screen?.(type, opts)
+  } catch {
+    // Ignore.
+  }
+}
+
+// --- Death screen & revive video -------------------------------------------------------
+// show() -> { onCountdown(fn), respawn() -> boolean, hide() }; outside Boxity the countdown is 0 at once.
+export function showDeathScreen() {
+  try {
+    const d = sdk()?.deathScreen?.show?.()
+    if (d) return { real: true, onCountdown: (fn) => d.onCountdown(fn), respawn: () => !!d.respawn(), isReady: () => !!d.isReady?.() }
+  } catch {
+    // Fall through to the offline stand-in.
+  }
+  return { real: false, onCountdown: (fn) => (fn(0), () => {}), respawn: () => true, isReady: () => true }
+}
+export function hideDeathScreen() {
+  try {
+    sdk()?.deathScreen?.hide?.()
+  } catch {
+    // Ignore.
+  }
+}
+// The admins' video settings: { revive: { enabled, perRun }, items: [{ id, name, description, videos, kind, best, enabled }], popup: { enabled, showSec } } or null outside Boxity.
+export async function reviveConfig() {
+  try {
+    return (await sdk()?.videoRewards?.getConfig?.()) ?? null
+  } catch {
+    return null
+  }
+}
+// { status: 'completed' | ..., reason?, retryAfterMs? }; never rejects.
+export async function watchRevive() {
+  try {
+    return (await sdk().videoRewards.watchRevive()) ?? { status: 'disabled' }
+  } catch {
+    return { status: 'disabled' }
+  }
+}
+
+// One video toward a video item: { status: 'completed' | 'denied' (reason 'cooldown', retryAfterMs) | ..., rewardToken }.
+export async function watchItem(id) {
+  try {
+    return (await sdk().videoRewards.watchItem(id)) ?? { status: 'disabled' }
+  } catch {
+    return { status: 'disabled' }
+  }
+}
+// The offer popup: true when it may open now (counts as shown); popupDismissed() when the player closes it.
+export async function takePopupTurn() {
+  try {
+    return !!(await sdk()?.videoRewards?.takePopupTurn?.())
+  } catch {
+    return false
+  }
+}
+export function popupDismissed() {
+  try {
+    sdk()?.videoRewards?.popupDismissed?.()
+  } catch {
+    // Ignore.
+  }
+}
+
+// --- Leaderboards (Boxity's trophy button opens its panel; the game draws no button) ------
+export function defineBoards(boards) {
+  try {
+    sdk()?.leaderboard?.define?.(boards)
+  } catch {
+    // Ignore.
+  }
+}
+export const leaderboardSupported = () => {
+  try {
+    return !!sdk()?.leaderboard?.isSupported?.()
+  } catch {
+    return false
+  }
+}
+export function openLeaderboard(board) {
+  try {
+    return !!sdk()?.leaderboard?.open?.(board)
+  } catch {
+    return false
+  }
+}
+
+// --- Events (Boxity plans them, the server sends the knob values; the portal draws the banner) ---
+export function onEvents(fn) {
+  try {
+    const off = sdk()?.events?.onChange?.(fn)
+    return typeof off === 'function' ? off : () => {}
+  } catch {
+    return () => {}
+  }
+}
+
 // --- Game server ------------------------------------------------------
 // Bloxity hosting has no fixed socket URL: the matchmaker picks a pod with room (or wakes one) and
 // the SDK returns its endpoint (the dev channel reaches the dev backend, prod the prod one). Each
@@ -327,6 +505,22 @@ export async function locateRoom(id) {
 export function updateRoom(roomId) {
   try {
     sdk()?.game?.updateRoom?.(roomId)
+  } catch {
+    // Ignore.
+  }
+}
+
+// Friend-join toasts (only shown for the local user's Boxity friends).
+export function playerJoined(name) {
+  try {
+    sdk()?.game?.playerJoined?.(name)
+  } catch {
+    // Ignore.
+  }
+}
+export function playerInRoom(name) {
+  try {
+    sdk()?.game?.playerInRoom?.(name)
   } catch {
     // Ignore.
   }

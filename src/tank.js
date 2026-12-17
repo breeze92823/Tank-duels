@@ -278,6 +278,14 @@ export class Tank {
     if (!on) this.restoreTurret()
   }
 
+  // Free-for-All (ffa.js): another player's tank. pose = { x, y, z, qx, qy, qz, qw, turret, gun, speed },
+  // updated by ffa.js each frame; the body becomes kinematic and follows it, so this client's tank still
+  // collides with it (can't drive through) and its rounds hit it. null = a normal dynamic tank again.
+  setRemote(pose) {
+    this.remote = pose
+    this.body.setBodyType(pose ? RAPIER.RigidBodyType.KinematicPositionBased : RAPIER.RigidBodyType.Dynamic, true)
+  }
+
   // --- Crew avatar ----------------------------------------------------------------------
   setCrew(avatar) {
     if (this.crew) this.model.crewMount.remove(this.crew)
@@ -287,7 +295,8 @@ export class Tank {
     avatar.rotation.set(0, 0, 0)
     this.model.crewMount.add(avatar)
     avatar.traverse((o) => {
-      if (o.isMesh || o.isSkinnedMesh) o.castShadow = true
+      // The crew is tiny: no shadow (saves 7 shadow draw calls per tank).
+      if (o.isMesh || o.isSkinnedMesh) o.castShadow = false
     })
     this.crewRig = new PlayerRig(avatar)
     avatar.visible = this.alive
@@ -327,6 +336,7 @@ export class Tank {
 
   // --- Physics tick ---------------------------------------------------------------------------
   step(dt) {
+    if (this.remote) return this.stepRemote(dt)
     const b = this.body
     const t = b.translation()
     const r = b.rotation()
@@ -674,6 +684,31 @@ export class Tank {
     if (t.y < TANK.killY && this.alive) this.damage(9999, null, null, null)
   }
 
+  // A remote (Free-for-All) tank: no suspension, drive or fire rules; the body moves to the pose
+  // ffa.js interpolated from the server, the turret and tracks follow it.
+  stepRemote(dt) {
+    const p = this.remote
+    const b = this.body
+    if (this.alive) {
+      b.setNextKinematicTranslation({ x: p.x, y: p.y, z: p.z })
+      b.setNextKinematicRotation({ x: p.qx, y: p.qy, z: p.qz, w: p.qw })
+      this.turretYaw = p.turret
+      this.gunElev = p.gun
+    }
+    this.speed = this.alive ? p.speed : 0
+    this.throttle = Math.sign(this.speed) * Math.min(1, Math.abs(this.speed) / 8)
+    for (let s = 0; s < 2; s++) {
+      this.trackSpeed[s] = this.speed
+      this.trackDist[s] += this.speed * dt
+    }
+    this.contacts = 0
+    this.accel.set(0, 0, 0)
+    for (const w of this.wheels) w.len = TANK.restLength
+    if (this.burning > 0) this.burning = Math.max(0, this.burning - dt)
+    this.dmg.tick(dt) // fires riding on the hull (their damage is reported like a hit)
+    this.placeBarrelBox()
+  }
+
   // The gun's hitbox along the barrel, in the hull frame (turret yaw, then elevation).
   placeBarrelBox() {
     if (!this.barrelBox.isEnabled()) return
@@ -777,6 +812,19 @@ export class Tank {
   // quiet: damage over time from a fire on the hull (no flash, no flinch).
   damage(amount, attacker, point, normal, quiet = false) {
     if (!this.alive) return
+    // Free-for-All: the server owns every tank's armour. ffa.js reports the local player's hits on
+    // the others; everything else here is only seen (a flash, the flinch), never counted.
+    if (this.netDamage) {
+      if (!(amount > 0)) return
+      this.netDamage(this, amount, attacker)
+      if (!quiet) {
+        this.hitFlash = 1
+        this.duck = 1
+      }
+      if (attacker) this.lastAttacker = attacker
+      this.events.onDamage?.(this, amount, attacker, point, normal)
+      return
+    }
     // A Shield Bubble (support.js) soaks damage first; what gets through hits the armour.
     if (this.shieldHp > 0 && amount > 0) {
       const soak = Math.min(this.shieldHp, amount)
@@ -859,9 +907,13 @@ export class Tank {
   updateVisual(dt, elapsed, fx, camPos) {
     const M = this.model
     const root = M.root
-    const near = root.position.distanceToSquared(camPos) < 70 * 70
-    // A far-off enemy's commander is a few pixels tall: skip their 8 draw calls (LOD).
-    if (this.crew && this.alive && !this.isPlayer) this.crew.visible = root.position.distanceToSquared(camPos) < 40 * 40
+    const d2 = root.position.distanceToSquared(camPos)
+    const near = d2 < 70 * 70
+    // A far-off enemy's commander is a few pixels tall: skip their 7 draw calls (LOD).
+    if (this.crew && this.alive && !this.isPlayer) this.crew.visible = d2 < 32 * 32
+    // Far-off enemies show their road wheels as one merged mesh (1 draw call, not 10), unless
+    // a wheel has been hit (bent / lost wheels need the real ones).
+    const wheelLod = !this.isPlayer && d2 > 35 * 35 && !this.dmg.wheelHits[0].some((h) => h) && !this.dmg.wheelHits[1].some((h) => h)
 
     if (!this.turretBody) {
       M.turret.rotation.y = this.turretYaw
@@ -897,14 +949,24 @@ export class Tank {
     // Wheels follow the suspension; everything spins with its track.
     const wheelY = this._wheelY || (this._wheelY = [new Float32Array(TANK.wheelsPerSide), new Float32Array(TANK.wheelsPerSide)])
     const kk = 1 - Math.exp(-dt * 30)
+    let sumY = 0
     for (const w of this.wheels) {
       w.vis += (w.len - w.vis) * kk
       const y = TANK.rayY - w.vis
       const g = M.wheels[w.side][w.i]
+      wheelY[w.side][w.i] = y
+      sumY += y
+      if (wheelLod) {
+        g.visible = false
+        continue
+      }
+      if (this._wheelLod) g.visible = !this.dmg.isWheelLost(w.side, w.i) // back from the LOD
       g.position.y = y
       g.rotation.x += (this.trackSpeed[w.side] * dt) / TANK.wheelRadius
-      wheelY[w.side][w.i] = y
     }
+    M.wheelLod.visible = wheelLod
+    if (wheelLod) M.wheelLod.position.y = sumY / this.wheels.length
+    this._wheelLod = wheelLod
     for (let s = 0; s < 2; s++) {
       for (const sp of M.spinners[s]) sp.rotation.x += (this.trackSpeed[s] * dt) / 0.3
       M.treadMats[s].map.offset.y = -this.trackDist[s] / 0.5
@@ -1042,5 +1104,6 @@ export class Tank {
     P.set('ArmL2', -0.75, 0, 0)
     P.set('ArmR2', -0.75, 0, 0)
     this.crewRig.applyPose(P)
+    this.emoteFx?.apply(dt) // a Boxity emote plays over the crew's own pose
   }
 }

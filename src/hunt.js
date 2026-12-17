@@ -14,6 +14,7 @@
 import { BOSS, BOT_TYPES, GAME, HUNT } from './config.js'
 import { fmtLineup, huntStage } from './loadout.js'
 import { huntReward } from './economy.js'
+import { adsAvailable } from './bloxity.js'
 import { applyBoss } from './tankKits.js'
 import { BotBrain } from './bots.js'
 import { addShake } from './camera.js'
@@ -22,7 +23,7 @@ import { Vector3 } from 'three'
 
 const WRECK_TIME = 4 // s a destroyed bot lies before its tank can come back as a new one
 
-export function createHunt({ state, player, botTanks, brains, hud, fx, weapons, profile, yard, project, bossPhase }) {
+export function createHunt({ state, player, botTanks, brains, hud, fx, weapons, profile, yard, project, bossPhase, death }) {
   let H = null
   const say = (big, small, sec, color) => hud.message(big, small, sec, color)
 
@@ -122,6 +123,17 @@ export function createHunt({ state, player, botTanks, brains, hud, fx, weapons, 
     }
   }
 
+  // Back at the start with part of the armour, bots keep fighting (the stage's free revive and a video revive).
+  function revivePlayer(text) {
+    player.reset(yard.spawn)
+    player.hp = Math.round(player.maxHp * HUNT.revive.hp)
+    H.revives = 0
+    H.mode = H.queue.length || aliveBots() ? 'fight' : 'break'
+    fx.upgradeBurst(yard.spawn.x, 0.8, yard.spawn.z, [0.6, 3, 0.8], true)
+    audio.repairStart(player.body.translation(), true)
+    say('REVIVED!', text, 1.6, '#7dff8a')
+  }
+
   function results() {
     const R = huntReward(H.S)
     const won = H.won
@@ -148,6 +160,7 @@ export function createHunt({ state, player, botTanks, brains, hud, fx, weapons, 
       sub: `Bot Hunt · Stage ${H.S}`,
       rows,
       total: rows.reduce((a, r) => a + r.coins, 0),
+      ad: adsAvailable() && rows.reduce((a, r) => a + r.coins, 0) > 0 ? { coins: rows.reduce((a, r) => a + r.coins, 0) } : null,
       stars: won ? { n: stars, got: [true, H.revives > 0, H.fightT <= par], labels: ['Cleared', 'No revive', `Under ${fmtTime(par)}`] } : null,
       winsGained: first ? HUNT.firstClearWins : 0,
       extra: won && !first ? 'Replay: no Win this time' : null,
@@ -236,24 +249,31 @@ export function createHunt({ state, player, botTanks, brains, hud, fx, weapons, 
         return
       }
 
-      // The player went down: revive once, else the stage is lost.
-      if (!player.alive && H.mode !== 'down') {
+      // The player went down: revive once, else the stage is lost (Boxity's death screen first, with a
+      // revive video; outside Boxity the stage ends at once).
+      if (!player.alive && H.mode !== 'down' && H.mode !== 'dead') {
         if (H.revives > 0) {
           H.mode = 'down'
           H.downT = HUNT.revive.delay
           say('DESTROYED!', 'Reviving… (1 revive per stage)', HUNT.revive.delay, '#ff4a4a')
-        } else return finish(false)
+        } else {
+          H.mode = 'dead'
+          const shown = death?.show({
+            title: 'STAGE FAILED',
+            sub: `Stage ${H.S}`,
+            label: 'Results',
+            onRespawn: () => finish(false),
+            onRevive: () => revivePlayer('Revived by video'),
+          })
+          if (!shown) return finish(false)
+        }
       }
+      if (H.mode === 'dead') return
       if (H.mode === 'down') {
         H.downT -= dt
         if (H.downT <= 0) {
           H.revives--
-          player.reset(yard.spawn)
-          player.hp = Math.round(player.maxHp * HUNT.revive.hp)
-          H.mode = H.queue.length || aliveBots() ? 'fight' : 'break'
-          fx.upgradeBurst(yard.spawn.x, 0.8, yard.spawn.z, [0.6, 3, 0.8], true)
-          audio.repairStart(player.body.translation(), true)
-          say('REVIVED!', 'No more revives this stage', 1.6, '#7dff8a')
+          revivePlayer('No more revives this stage')
         }
         return
       }

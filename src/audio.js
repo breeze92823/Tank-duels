@@ -64,19 +64,28 @@ function init() {
   noiseBuffer = makeNoise()
 }
 
+// Ad breaks (Boxity): silence everything while an ad plays over the game.
+let adMuted = false
+export function setMuted(on) {
+  adMuted = on
+  if (!ctx) return
+  if (on) ctx.suspend()
+  else if (unlocked && !document.hidden) ctx.resume()
+}
+
 // Browsers only start audio after a user gesture.
 export function installAudioUnlock() {
   const unlock = () => {
     init()
     if (!ctx) return
-    if (ctx.state === 'suspended') ctx.resume()
+    if (ctx.state === 'suspended' && !adMuted) ctx.resume()
     unlocked = true
   }
   for (const ev of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(ev, unlock, { capture: true })
   document.addEventListener('visibilitychange', () => {
     if (!ctx) return
     if (document.hidden) ctx.suspend()
-    else if (unlocked) ctx.resume()
+    else if (unlocked && !adMuted) ctx.resume()
   })
 }
 

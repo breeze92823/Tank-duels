@@ -17,6 +17,8 @@ import { ARENA, BOTS } from './config.js'
 import { segmentClear } from './physics.js'
 
 const lerp = (a, b, t) => a + (b - a) * t
+// Feelers: rays this long, at hull height, fanned out this far each side (rad).
+const PROBE = { every: 0.25, len: 9, y: 0.5, angles: [0.45, 0.9, 1.35, 1.8] }
 const _v = new Vector3()
 
 export class BotBrain {
@@ -31,6 +33,11 @@ export class BotBrain {
     this.boss = !!bot?.boss
     this.lastHp = tank.hp
     this.hurtT = 0
+    // Feelers (steer round cover): the angle added to the wish direction, re-picked every
+    // PROBE.every s; `side` = the way it prefers to go round (sticky, so it doesn't dither).
+    this.probeT = Math.random() * PROBE.every
+    this.steer = 0
+    this.side = Math.random() < 0.5 ? 1 : -1
     this.orbit = Math.random() < 0.5 ? 1 : -1
     this.orbitT = 2 + Math.random() * 3
     this.errT = 0
@@ -106,6 +113,41 @@ export class BotBrain {
     const lz = p.z - this.bounds.z
     if (Math.abs(lx) > edge) wx -= Math.sign(lx) * 1.5
     if (Math.abs(lz) > edge) wz -= Math.sign(lz) * 1.5
+
+    // Steer round cover: if the way it wants to go is blocked within PROBE.len, take the
+    // nearest clear heading, trying its preferred side first (static geometry only).
+    this.probeT -= dt
+    if (this.probeT <= 0) {
+      this.probeT = PROBE.every
+      const l0 = Math.hypot(wx, wz) || 1
+      const fx = wx / l0
+      const fz = wz / l0
+      const y = p.y + PROBE.y
+      const clear = (a) => {
+        const c = Math.cos(a)
+        const s = Math.sin(a)
+        const dx = fx * c - fz * s
+        const dz = fx * s + fz * c
+        return segmentClear(p.x, y, p.z, p.x + dx * PROBE.len, y, p.z + dz * PROBE.len) >= 0.999
+      }
+      let pick = clear(0) ? 0 : null
+      for (const a of PROBE.angles) {
+        if (pick !== null) break
+        if (clear(a * this.side)) pick = a * this.side
+        else if (clear(-a * this.side)) {
+          pick = -a * this.side
+          this.side = -this.side
+        }
+      }
+      this.steer = pick ?? 0
+    }
+    if (this.steer) {
+      const c = Math.cos(this.steer)
+      const s = Math.sin(this.steer)
+      const rx = wx * c - wz * s
+      wz = wx * s + wz * c
+      wx = rx
+    }
 
     // Stuck: wanting to move but not moving.
     const speed = Math.hypot(t.body.linvel().x, t.body.linvel().z)

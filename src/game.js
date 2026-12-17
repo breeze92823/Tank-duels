@@ -13,20 +13,22 @@ import { duelReward } from './profile.js'
 import { duelLineup, fmtLineup, isBossLevel, powerRating, statsFor, tiersFor } from './loadout.js'
 import { applyBoss } from './tankKits.js'
 import { createHunt } from './hunt.js'
+import { createFfa } from './ffa.js'
 import * as bloxity from './bloxity.js'
 import { Tank, tanks } from './tank.js'
 import { BotBrain } from './bots.js'
 import { addShake } from './camera.js'
 import * as audio from './audio.js'
+import { adsAvailable } from './bloxity.js'
 import { buildDefaultCharacter } from './avatar/character.js'
 
 // Duels use the first 3; Bot Hunt all 5 (3 in play, wrecks lying while new ones come in).
 const BOT_NAMES = ['Sgt. Rusty', 'Cpl. Brick', 'Lt. Dusty', 'Pvt. Sparks', 'Sgt. Bolt']
 
-export function createGame({ scene, fx, weapons, hud, project, profile, yard }) {
+export function createGame({ scene, fx, weapons, hud, project, profile, yard, death }) {
   const saved = profile.data
   const state = {
-    mode: 'duel', // 'duel' | 'hunt' (Bot Hunt: hunt.js runs the phases)
+    mode: 'duel', // 'duel' | 'hunt' (Bot Hunt: hunt.js runs the phases) | 'ffa' (Free-for-All: ffa.js)
     phase: 'tutorial', // tutorial | hub | intro | fight | won | lost | results
     phaseT: 0,
     clock: MATCH.roundTime, // s left in the round
@@ -96,6 +98,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
       onFire(tank, key, pos, dir, vel) {
         tank.chargeSound = null // a charge ends in the shot
         weapons.fire(tank, key, pos, dir, vel)
+        if (tank.isPlayer && state.mode === 'ffa') ffa.localFire(key, pos, dir, vel) // the others draw it
         if (tank.isPlayer) addShake(tank.weaponSpec(key).shake ?? 0.15)
       },
       // Railgun charge: a rising whine that stops if the trigger is let go.
@@ -155,6 +158,8 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
         if (tank === dummy) {
           hud.message('DESTROYED!', 'Back in a moment', 1.2, '#ff6b4a')
           range.deadT = 0
+        } else if (state.mode === 'ffa') {
+          ffa.onDeath(tank, attacker)
         } else if (state.mode === 'hunt' && !tank.isPlayer) {
           hunt.onBotDeath(tank, attacker, p)
         } else if (!tank.isPlayer && attacker?.isPlayer) {
@@ -314,11 +319,35 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
       audio.defeat()
     }
     state.duelOver = done
+    // Boxity's death screen (ads + countdown) replaces the automatic respawn: the next round (or the
+    // results) waits for the Respawn button; a revive video replays the round without the lost point.
+    if (!playerWon && reason === 'destroyed' && death) {
+      state.deathHold = death.show({
+        title: 'DESTROYED',
+        sub: done ? 'Duel lost' : `Round ${state.match.you + state.match.foe}: ${state.match.you} - ${state.match.foe}`,
+        label: done ? 'Results' : 'Next round',
+        onRespawn: () => {
+          state.deathHold = false
+          state.phaseT = 999
+        },
+        onRevive: () => {
+          state.deathHold = false
+          state.match.foe = Math.max(0, state.match.foe - 1)
+          state.duelOver = false
+          startRound()
+          hud.message('REVIVED!', 'Round replayed', 1.6, '#7dff8a')
+        },
+      })
+    }
   }
 
   // --- Bot Hunt (hunt.js) ---
-  const hunt = createHunt({ state, player, botTanks, brains, hud, fx, weapons, profile, yard, project, bossPhase })
+  const hunt = createHunt({ state, player, botTanks, brains, hud, fx, weapons, profile, yard, project, bossPhase, death })
   function startHunt(stage) {
+    state.deathHold = false
+    death?.hide()
+    death?.resetRun()
+    ffa.stop()
     state.mode = 'hunt'
     state.level = stage
     dummy.setActive(false)
@@ -327,8 +356,32 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
     hunt.start(Math.max(1, Math.min(saved.hunt.top, Math.round(stage))))
   }
 
+  // --- Free-for-All (ffa.js) ---
+  const ffa = createFfa({ state, player, scene, hud, weapons, profile, project, death, engines })
+  // Into a Free-for-All lobby in the arena (pending: a room an invite already joined, net.js).
+  function startFfa(pending = null) {
+    state.deathHold = false
+    death?.hide()
+    death?.resetRun()
+    hunt.stop()
+    state.mode = 'ffa'
+    brains.clear()
+    for (const t of botTanks) t.setActive(false)
+    dummy.setActive(false)
+    weapons.clear()
+    hud.results(null)
+    hud.tutorial(null)
+    state.match.you = state.match.foe = 0
+    state.duelOver = false
+    state.slowT = 0
+    state.timeScale = 1
+    state.phaseT = 0
+    ffa.start(pending)
+  }
+
   // The duel is settled: pay it, then the results screen waits for the player.
   function showResults() {
+    death?.hide()
     const won = state.duelWon
     const level = state.level
     const boss = isBossLevel(level)
@@ -346,6 +399,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
         { label: won ? (boss ? `${BOSS.name} defeated` : 'Duel won') : 'Duel fought', count: null, coins: duelCoins },
       ],
       total: e.killCoins + e.roundCoins + duelCoins,
+      ad: adsAvailable() && e.killCoins + e.roundCoins + duelCoins > 0 ? { coins: e.killCoins + e.roundCoins + duelCoins } : null,
       winsGained: won ? 1 : 0,
       next: `Duel ${won ? Math.min(level + 1, saved.round) : level}`,
     })
@@ -354,6 +408,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
   // A fresh duel at `level` (any unlocked one: 1..saved.round; default the top one), from
   // the Launch Pad or Next / Retry on the results.
   function startDuel(level = saved.round) {
+    ffa.stop()
     state.mode = 'duel'
     hunt.stop()
     state.level = Math.max(1, Math.min(saved.round, Math.round(level)))
@@ -362,6 +417,9 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
     state.match.you = state.match.foe = 0
     state.duelOver = false
     state.slowT = 0
+    state.deathHold = false
+    death?.hide()
+    death?.resetRun()
     startRound()
   }
   // Results: after a win, one level up (as far as unlocked); after a loss, the same level.
@@ -372,6 +430,10 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
 
   // The player drives round the Hub (flow.js): no bots, no rounds, no clock.
   function enterHub(spawn) {
+    state.deathHold = false
+    death?.hide()
+    death?.resetRun()
+    ffa.stop()
     state.mode = 'duel'
     hunt.stop()
     hud.results(null)
@@ -426,10 +488,12 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
     startDuel,
     nextDuel,
     startHunt,
+    startFfa,
     profile,
     hunt,
+    ffa,
     // Results' Next / Retry: the next duel or stage.
-    next: () => (state.mode === 'hunt' ? state.phase === 'results' && hunt.next() : nextDuel()),
+    next: () => (state.mode === 'ffa' ? state.phase === 'results' && startFfa() : state.mode === 'hunt' ? state.phase === 'results' && hunt.next() : nextDuel()),
     enterHub,
     enterRange,
     rangeStats,
@@ -465,7 +529,9 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
       const target = state.mode === 'hunt' ? hunt.target : fighting ? player : null
       for (const brain of brains.values()) brain.update(dt, target, weapons.projectiles)
 
-      if (state.mode === 'hunt') {
+      if (state.mode === 'ffa') {
+        ffa.update(dt)
+      } else if (state.mode === 'hunt') {
         if (state.phase !== 'results') hunt.update(dt, realDt, performance.now() / 1000)
       } else if (state.phase === 'intro' && state.phaseT > GAME.roundIntro) {
         state.phase = 'fight'
@@ -484,7 +550,7 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
           const theirs = foes.reduce((a, t) => a + (t.alive ? t.hp / t.maxHp : 0), 0) / foes.length
           endRound(mine > theirs, mine > theirs ? 'More armour left' : 'time')
         }
-      } else if ((state.phase === 'lost' || state.phase === 'won') && state.phaseT > (state.phase === 'lost' && !state.duelOver ? GAME.respawnDelay : GAME.roundOutro)) {
+      } else if ((state.phase === 'lost' || state.phase === 'won') && !state.deathHold && state.phaseT > (state.phase === 'lost' && !state.duelOver ? GAME.respawnDelay : GAME.roundOutro)) {
         if (state.duelOver) showResults()
         else startRound()
       }
@@ -502,13 +568,14 @@ export function createGame({ scene, fx, weapons, hud, project, profile, yard }) 
         engines.get(t)?.update(realDt, t.throttle, Math.hypot(v.x, v.z), t.boostT > 0, t.isPlayer ? null : t.body.translation(), t.alive)
       }
 
+      if (state.mode !== 'ffa') hud.setFfa(null)
       const inDuel = state.phase !== 'tutorial' && state.phase !== 'hub' && state.phase !== 'range'
       // Boss health bar (top centre): armour, the shield on top, the phase lines.
       const boss = inDuel && state.phase !== 'results' ? botTanks.find((t) => t.active && t.boss) : null
       hud.bossBar(boss ? { name: BOSS.name, hp: boss.alive ? boss.hp : 0, max: boss.maxHp, shield: boss.shieldHp, phases: BOSS.phases, raging: boss.raging } : null)
       hud.setHunt(inDuel && state.mode === 'hunt' && state.phase !== 'results' ? hunt.board() : null)
       hud.setBoard({ show: inDuel && state.mode === 'duel', you: state.match.you, foe: state.match.foe, time: state.phase === 'intro' ? MATCH.roundTime : state.clock, pfp: bloxity.getPfp() })
-      const label = state.phase === 'hub' ? 'Hub' : state.phase === 'range' ? 'Test Range' : inDuel ? (state.mode === 'hunt' ? `Bot Hunt ${hunt.stage}` : `Duel ${state.level}`) : 'Boot camp'
+      const label = state.phase === 'hub' ? 'Hub' : state.phase === 'range' ? 'Test Range' : inDuel ? (state.mode === 'ffa' ? 'Free-for-All' : state.mode === 'hunt' ? `Bot Hunt ${hunt.stage}` : `Duel ${state.level}`) : 'Boot camp'
       hud.setScore({ wins: saved.wins, coins: saved.coins, power: player.power, label })
     },
   }

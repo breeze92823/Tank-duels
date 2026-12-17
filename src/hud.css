@@ -987,6 +987,35 @@
 .huntboard .rev { color: #ff4a6a; text-shadow: 0 0 8px rgba(255, 74, 106, 0.7); }
 .huntboard .rev.used { color: #555; text-shadow: none; }
 
+/* Free-for-All strip (same box as the hunt strip) and the zone warning. */
+.ffaboard .stg { color: #ff8a5a; }
+.ffaboard .left { color: #fff; }
+.ffaboard .wv { color: #ffd23f; }
+.ffaboard .wv.urgent { color: #ff5a4a; }
+.ffaboard .kl { color: #ff8a6a; }
+.zonewarn {
+  position: absolute;
+  left: 50%;
+  top: 30%;
+  transform: translateX(-50%);
+  color: #ff4a3a;
+  font-weight: 700;
+  font-size: clamp(20px, 5vmin, 44px);
+  letter-spacing: 0.06em;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: zonewarn 0.9s ease-in-out infinite alternate;
+}
+.zonewarn.hidden { display: none; }
+@keyframes zonewarn {
+  from { opacity: 0.55; }
+  to { opacity: 1; }
+}
+@media (max-width: 640px), (max-height: 430px) {
+  .ffaboard .stg { display: none; } /* phones: tanks left, zone and kills only (fits beside Boxity's toolbar) */
+  .ffaboard { gap: 10px; padding: 5px 12px; font-size: clamp(14px, 2.6vmin, 20px); }
+}
+
 /* Results: Bot Hunt stars. */
 .results .stars {
   display: flex;
@@ -1078,3 +1107,20 @@
 .tutor.salute .pose-salute { display: block; }
 .tutor.salute .pose-point { display: none; }
 .tutor .portrait span { display: block; }
+
+/* Results: the optional rewarded-ad bonus. */
+.results .adbtn {
+  min-height: 44px;
+  padding: 6px 18px;
+  border-radius: 14px;
+  border: 3px solid #fff;
+  background: #d98a14;
+  color: #fff;
+  font: 700 clamp(15px, 2.6vmin, 20px) 'Fredoka', system-ui, sans-serif;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px auto;
+}
+.results .adbtn.hidden { display: none; }
+.results .adbtn:disabled { background: #555; border-color: #888; }

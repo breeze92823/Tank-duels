@@ -1,12 +1,11 @@
-// The player's saved progress: Coins, Wins, duel level, upgrade levels, paints and
-// one-off flags, in localStorage under GAME.storageKey. The only module that reads or writes
-// the save; everything else changes progress through the methods below.
-//
-// The pre-Coins save (GAME.legacyStorageKey) is migrated once: its Wins, duel level and
-// flags carry over, and every duel it had already won is paid out in Coins, so nobody
-// starts the economy from zero. The old key is left in place.
-import { DEFAULT_LOADOUT, DEFAULT_PAINT, ECONOMY, GAME, HUNT, PAINTS, SLOTS, UPGRADES, WEAPONS } from './config.js'
+// The player's progress: Coins, Wins, duel level, upgrade levels, paints and one-off flags. It lives
+// ONLY on the game server (Tank-duels-backend, net.js): nothing is read from or written to the
+// browser. A new session starts from a fresh profile and net.js `load()`s the account's save over it;
+// every change is pushed back (`snapshot()`). Without a server (or as a guest) progress lasts the page
+// only. Everything else changes progress through the methods below.
+import { DEFAULT_LOADOUT, DEFAULT_PAINT, ECONOMY, FFA, HUNT, PAINTS, SLOTS, UPGRADES, WEAPONS } from './config.js'
 import { tierOf } from './loadout.js'
+import { reward } from './events.js'
 
 const LINES = Object.keys(UPGRADES.lines)
 // Upgrade lines renamed in Phase 2 (old save key -> new line).
@@ -21,14 +20,6 @@ const UNLIMITED_COINS = import.meta.env.DEV
 // The price and payout formulas live in economy.js (pure, shared with tools/economy-sim.mjs).
 import { duelReward, upgradeCost } from './economy.js'
 export { duelReward, upgradeCost }
-
-function readJson(key) {
-  try {
-    return JSON.parse(localStorage.getItem(key))
-  } catch {
-    return null
-  }
-}
 
 const int = (v, min, max, def) => {
   const n = Math.floor(Number(v))
@@ -67,6 +58,7 @@ function sanitize(raw) {
     paint: paints.includes(d.paint) ? d.paint : DEFAULT_PAINT,
     // Bot Hunt: the highest unlocked stage and the best stars (1-3) per cleared stage.
     hunt: { top: int(d.hunt?.top, 1, 1e6, 1), stars: Object.fromEntries(Object.entries(d.hunt?.stars ?? {}).filter(([k, v]) => Number(k) >= 1 && v >= 1 && v <= 3).map(([k, v]) => [String(Math.round(Number(k))), Math.round(v)])) },
+    boostUntil: Math.max(0, Math.min(Date.now() + 24 * 3600 * 1000, Math.floor(Number(d.boostUntil)) || 0)), // Double Coins video reward (epoch ms)
     tutorialDone: !!d.tutorialDone,
     tutorialPaid: !!d.tutorialPaid,
     firstDuelDone: !!d.firstDuelDone,
@@ -76,41 +68,18 @@ function sanitize(raw) {
   return out
 }
 
-function migrate(old) {
-  const d = sanitize(old)
-  let coins = 0
-  for (let level = 1; level <= d.best; level++) coins += duelReward(level)
-  if (d.tutorialDone) {
-    coins += ECONOMY.tutorialReward
-    d.tutorialPaid = true
-  }
-  d.coins = Math.min(ECONOMY.maxCoins, coins)
-  return d
-}
-
 export function createProfile() {
-  const stored = readJson(GAME.storageKey)
-  const legacy = stored ? null : readJson(GAME.legacyStorageKey)
-  const data = stored ? sanitize(stored) : legacy ? migrate(legacy) : sanitize(null)
+  const data = sanitize(null) // fresh until the server's save arrives (load)
   const listeners = new Set()
-  const savedCoins = data.coins
+  let savedCoins = data.coins
   if (UNLIMITED_COINS) data.coins = ECONOMY.maxCoins
   const spend = (cost) => {
     if (!UNLIMITED_COINS) data.coins -= cost
   }
 
-  function save() {
-    try {
-      localStorage.setItem(GAME.storageKey, JSON.stringify(UNLIMITED_COINS ? { ...data, coins: savedCoins } : data))
-    } catch {
-      // Private mode / storage blocked: progress just isn't kept.
-    }
-  }
   function changed() {
-    save()
-    for (const fn of listeners) fn(data)
+    for (const fn of listeners) fn(data) // net.js pushes the change to the server
   }
-  save() // a migration is written straight away, so it never pays out twice
 
   const profile = {
     // Read-only outside this module: change it through the methods.
@@ -120,9 +89,24 @@ export function createProfile() {
       return () => listeners.delete(fn)
     },
 
+    // The whole save as the server stores it (backend sanitize.ts): the real Coin balance even
+    // when the dev server shows unlimited ones.
+    snapshot: () => JSON.parse(JSON.stringify({ ...data, coins: UNLIMITED_COINS ? savedCoins : data.coins })),
+    // Replaces the profile with the server's save (bounded like any stored save). Listeners hear it, so the
+    // tank, shops and counters redraw; `fromServer` tells the net layer not to echo it back.
+    load(doc) {
+      const next = sanitize(doc)
+      savedCoins = next.coins
+      if (UNLIMITED_COINS) next.coins = ECONOMY.maxCoins
+      for (const k of Object.keys(data)) delete data[k]
+      Object.assign(data, next)
+      for (const fn of listeners) fn(data, { fromServer: true })
+    },
+
     // Returns the coins actually added.
     addCoins(amount) {
-      const n = Math.max(0, Math.round(amount))
+      const boost = Date.now() < data.boostUntil ? 2 : 1 // Double Coins video reward
+      const n = reward(Math.max(0, Math.round(amount * boost))) // Boxity events can multiply every reward
       if (!n) return 0
       if (UNLIMITED_COINS) return n // already full: still report the gain for the popups
       const before = data.coins
@@ -190,6 +174,7 @@ export function createProfile() {
     // Why a paint can't be bought: null (it can), 'owned' or 'coins'.
     paintBlocker(id) {
       if (data.paints.includes(id)) return 'owned'
+      if (PAINTS[id].video) return 'video' // earned with video items only
       if (data.coins < PAINTS[id].cost) return 'coins'
       return null
     },
@@ -211,6 +196,31 @@ export function createProfile() {
       return true
     },
 
+    // --- Video items (Boxity video rewards: the server says when one is earned) ----------------
+    // grant: { type: 'coins', coins } | { type: 'boost', remainingMs } | { type: 'paint', paint }. Returns a
+    // line for the toast, or null for something unknown / already owned.
+    grantVideo(grant) {
+      if (grant?.type === 'coins') {
+        const n = Math.max(0, Math.round(Number(grant.coins) || 0))
+        if (!UNLIMITED_COINS) data.coins = Math.min(ECONOMY.maxCoins, data.coins + n)
+        else savedCoins = Math.min(ECONOMY.maxCoins, savedCoins + n)
+        changed()
+        return `+${n} Coins`
+      }
+      if (grant?.type === 'boost') {
+        data.boostUntil = Math.max(Date.now(), data.boostUntil) + Math.max(0, Number(grant.remainingMs) || 0)
+        changed()
+        return 'Double Coins for 30 minutes'
+      }
+      if (grant?.type === 'paint' && PAINTS[grant.paint]?.video) {
+        if (!data.paints.includes(grant.paint)) data.paints.push(grant.paint)
+        changed()
+        return `${PAINTS[grant.paint].name} paint unlocked`
+      }
+      return null
+    },
+    boostLeftMs: () => Math.max(0, data.boostUntil - Date.now()),
+
     // --- Duels & flags -----------------------------------------------------------------
     // Every duel won counts as a Win (replays of easier levels too); winning your top level
     // unlocks the next one.
@@ -225,6 +235,16 @@ export function createProfile() {
       data.hunt.top = Math.max(data.hunt.top, stage + 1)
       changed()
       return { firstClear, newBest: stars > had }
+    },
+    // A Free-for-All finished in `place` (1 = last tank standing): 1st pays FFA.pay.winWins Wins
+    // (the Coins are paid through addCoins). Returns the Wins added.
+    ffaResult(place) {
+      const wins = place === 1 ? FFA.pay.winWins : 0
+      if (wins) {
+        data.wins += wins
+        changed()
+      }
+      return wins
     },
     winDuel(level) {
       data.wins++

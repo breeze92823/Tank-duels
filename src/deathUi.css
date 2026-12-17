@@ -1,0 +1,91 @@
+/* The death UI (deathUi.js): centre of the screen, clear of Boxity's banners at the edges. */
+.deathui {
+  position: fixed;
+  inset: 0;
+  z-index: 22;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  font-family: 'Fredoka', system-ui, sans-serif;
+  color: #fff;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.deathui.hidden {
+  display: none;
+}
+.deathui .card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.6vmin, 14px);
+  padding: clamp(14px, 3vmin, 26px) clamp(18px, 4vmin, 36px);
+  border-radius: 24px;
+  background: linear-gradient(rgba(60, 24, 24, 0.94), rgba(28, 14, 14, 0.94));
+  border: 3px solid #ff4a4a;
+  box-shadow: 0 10px 0 rgba(0, 0, 0, 0.35);
+  max-width: 92vw;
+  animation: deathin 0.35s cubic-bezier(0.25, 1.6, 0.5, 1);
+}
+@keyframes deathin {
+  from { transform: scale(0.8); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+.deathui .title {
+  font-weight: 700;
+  font-size: clamp(26px, 6vmin, 48px);
+  color: #ff6a5a;
+}
+.deathui .sub {
+  font-size: clamp(14px, 2.6vmin, 20px);
+  opacity: 0.85;
+}
+.deathui .btns {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px;
+}
+.deathui button {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: pointer;
+  min-width: 120px;
+  min-height: 48px;
+  padding: 8px 22px;
+  border-radius: 16px;
+  border: 3px solid #fff;
+  font: 700 clamp(18px, 3.4vmin, 26px) 'Fredoka', system-ui, sans-serif;
+  color: #fff;
+  background: #3a7bd5;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  line-height: 1.1;
+}
+.deathui button span {
+  font-size: 0.55em;
+  font-weight: 500;
+  opacity: 0.9;
+}
+.deathui .respawn:not(:disabled) {
+  background: #2fae5a;
+}
+.deathui button:disabled {
+  background: #555;
+  border-color: #888;
+  color: #ddd;
+  cursor: default;
+}
+.deathui .revive {
+  background: #d98a14;
+}
+.deathui .hidden {
+  display: none;
+}
+.deathui .note {
+  min-height: 1.2em;
+  font-size: clamp(13px, 2.4vmin, 17px);
+  color: #ffd2a0;
+}

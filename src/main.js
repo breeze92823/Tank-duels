@@ -1,5 +1,5 @@
 import { ACESFilmicToneMapping, Color, Clock, PCFShadowMap, PCFSoftShadowMap, PerspectiveCamera, Scene, SRGBColorSpace, Vector3, WebGLRenderer } from 'three'
-import { CAMERA, COARSE_POINTER, PAINTS, SLOTS, UPGRADES, WEAPONS, graphicsPreset, RENDER } from './config.js'
+import { CAMERA, COARSE_POINTER, FFA, HUB_PRESENCE, PAINTS, SLOTS, UPGRADES, WEAPONS, graphicsPreset, RENDER } from './config.js'
 import * as bloxity from './bloxity.js'
 import { install as installInput, inputState, onKey, requestLock } from './input.js'
 import { installTouch, isTouchUi } from './touch.js'
@@ -25,8 +25,15 @@ import { createWeapons } from './weapons.js'
 import { tanks } from './tank.js'
 import { updateDamageDecals } from './damage.js'
 import { createHud } from './hud.js'
+import { createDeathUi } from './deathUi.js'
+import { createEmotes } from './emotes.js'
+import { createChatBubble } from './chatBubble.js'
+import { knobs, onKnobs } from './events.js'
 import { createGame } from './game.js'
 import { createProfile } from './profile.js'
+import { earnVideoItem, initNet, net, takePendingFfa, onChat, onLeaderboard, saveNow, sendAvatar, sendChat, sendEmote, sendLook, sendPose } from './net.js'
+import { createRemotePlayers } from './remotePlayers.js'
+import { createVideoItems } from './videoItems.js'
 import { createTutorial } from './tutorial.js'
 import { createLobAim } from './lobAim.js'
 import * as audio from './audio.js'
@@ -37,7 +44,11 @@ let lighting = null
 let renderer = null
 let postfx = null
 let preset = graphicsPreset(bloxity.settings.graphics_quality)
-let showFps = false
+// The FPS readout (settings: show_fps; ?perf in the URL forces it on, for phone tests):
+// FPS, the worst frame in the last half second, draw calls, the adaptive render scale.
+const PERF_URL = new URLSearchParams(location.search).has('perf')
+let showFps = PERF_URL
+let fpsWorst = 0
 
 // --- Adaptive resolution ----------------------------------------------------------------
 // The render scale drops when frames run long and creeps back when there is
@@ -69,7 +80,7 @@ function adaptResolution(rawDt) {
 function applySetting(key, value) {
   if (key === 'camera_sensitivity') setCameraSensitivity(value)
   else if (key === 'fullscreen') bloxity.requestFullscreen(value)
-  else if (key === 'show_fps') showFps = !!value
+  else if (key === 'show_fps') showFps = !!value || PERF_URL
   else if (key === 'graphics_quality' && renderer) {
     preset = graphicsPreset(value)
     renderer.shadowMap.enabled = preset.shadows
@@ -81,6 +92,28 @@ function applySetting(key, value) {
 }
 bloxity.onSetting(applySetting)
 bloxity.init()
+// Boxity features: emotes (its picker, our crew plays the clip), its trophy-button leaderboards (the
+// server submits the scores, the game only declares the boards), and which screen is showing (banner ads).
+bloxity.registerFeature('emotes')
+bloxity.defineBoards([
+  { id: 'wins', label: 'Wins', format: 'compact', reset: 'none' },
+  { id: 'best-duel', label: 'Best Duel', format: 'number', reset: 'none' },
+  { id: 'weekly-wins', label: 'Wins this week', mode: 'sum', format: 'compact', reset: 'weekly' },
+])
+bloxity.declareScreens({ menu: {}, panel: {}, results: {}, gameplay: {}, lobby: {} })
+// Ad breaks (a midroll at a natural break, a rewarded video): pause the game and mute until it ends.
+let adPaused = false
+bloxity.onAdBreak(
+  () => {
+    adPaused = true
+    audio.setMuted(true)
+  },
+  () => {
+    adPaused = false
+    audio.setMuted(false)
+    clock.getDelta() // the ad's time is not game time
+  },
+)
 
 // --- Renderer ---------------------------------------------------------------------------
 renderer = new WebGLRenderer({ antialias: preset.antialias, powerPreference: 'high-performance', stencil: false })
@@ -145,6 +178,13 @@ function project(v) {
 }
 
 const hud = createHud({
+  // Results: a rewarded video pays the duel's Coins once more (Boxity plays and checks it).
+  onAd: async (coins) => {
+    const r = await bloxity.showRewarded('double-reward')
+    if (r.status !== 'completed') return false
+    profile.addCoins(coins / knobs.coinsMultiplier) // the event multiplier is already in `coins`
+    return true
+  },
   onSlot: (n) => {
     audio.click()
     if (n === 'R') inputState.support = true
@@ -163,12 +203,24 @@ const hud = createHud({
   },
 })
 const profile = createProfile()
+// The shared Hub: the other players in the room, drawn as their tanks (remotePlayers.js).
+const remotes = createRemotePlayers({ scene, project, graphics: () => bloxity.settings.graphics_quality })
+net.onRoom = (room) => remotes.attach(room)
+onChat((m) => remotes.chat(m))
+const netReady = initNet(profile) // loads the signed-in player's save from the game server
 // Bot Hunt's Scrapyard (its own area, like the Hub and the Test Range).
 const yard = buildScrapyard(scene)
-const game = createGame({ scene, fx, weapons, hud, project, profile, yard })
+const deathUi = createDeathUi()
+let videoItems = null // created once the HUD exists (below)
+// What the others see of this tank in the Hub: paint, upgrade levels (-> Mk kits) and weapons.
+const pushLook = () => sendLook({ paint: profile.data.paint, tiers: { ...profile.data.levels }, loadout: { ...profile.data.loadout } })
+profile.onChange(pushLook)
+pushLook()
+const game = createGame({ scene, fx, weapons, hud, project, profile, yard, death: deathUi })
 Object.assign(weaponHooks, game.hooks)
 const player = game.player
-const hubUi = createHubUi({ onInteract: (viaPointer) => flow.interact(viaPointer) })
+const hubUi = createHubUi({ onInteract: (viaPointer) => flow.interact(viaPointer), onLeaderboard: () => bloxity.openLeaderboard('wins') })
+onLeaderboard((lb) => hubUi.setLeaderboard(lb, net.connected))
 
 // --- Stall shops: the panel, the showcase camera, and the show when something is bought ---
 const _tp = new Vector3()
@@ -374,8 +426,18 @@ onKey('KeyN', () => lighting.toggleDayNight())
 onKey('KeyX', () => flow.area === 'range' && flow.exitRange())
 bloxity.onReservedAreas((areas) => hud.setReserved(areas))
 
-if (game.tutorialDone) flow.enterHub({ instant: true })
-else {
+// The server's save decides whether this account already did the boot camp (a fresh browser with a
+// returning account must not see it), so wait for it briefly; offline it resolves at once.
+await netReady
+// Free-for-All: the lobby / spectate panel and the way out (ffa.js).
+game.ffa.bind({ ui: hubUi, exitToHub: () => flow.enterHub() })
+if (profile.data.tutorialDone) {
+  flow.enterHub({ instant: true })
+  // Opened from a friend's invite into a Free-for-All lobby (net.js): straight in.
+  const invite = takePendingFfa()
+  if (invite) flow.startFfa(invite)
+} else {
+  takePendingFfa()?.room.leave() // boot camp first
   flow.enterTutorial()
   tutorial.start()
 }
@@ -404,6 +466,26 @@ bloxity.loadingStep('Preparing shaders')
 let generation = 0
 let avatarReady = false
 player.setCrew(buildDefaultCharacter())
+// The Bloxity look the others' clients put on this tank's crew: { equipped, proportions, skin } as JSON,
+// at most 3000 characters (the skin URL is dropped first when it does not fit); '' = the default crew.
+function pushAvatar() {
+  let avatar = ''
+  const equipped = bloxity.authState.user ? bloxity.getEquippedAvatar() : null
+  if (equipped) {
+    for (const skin of [bloxity.getSkinTextureUrl(), null]) {
+      try {
+        const json = JSON.stringify({ equipped, proportions: bloxity.getProportions(), skin })
+        if (json.length <= 3000) {
+          avatar = json
+          break
+        }
+      } catch {
+        break
+      }
+    }
+  }
+  sendAvatar(avatar)
+}
 async function loadAvatar() {
   const mine = ++generation
   try {
@@ -414,6 +496,7 @@ async function loadAvatar() {
     if (mine !== generation) return
     applyProportions(group, bloxity.authState.user ? bloxity.getProportions() : null)
     player.setCrew(group)
+    pushAvatar()
   } catch (err) {
     console.warn('[avatar] keeping the default crew', err)
   } finally {
@@ -429,7 +512,49 @@ bloxity.subscribeAuth((s) => {
   }
 })
 bloxity.onAvatarChanged(loadAvatar)
-bloxity.onProportionsChanged(() => player.crew && applyProportions(player.crew, bloxity.getProportions()))
+bloxity.onProportionsChanged(() => {
+  if (player.crew) applyProportions(player.crew, bloxity.getProportions())
+  pushAvatar()
+})
+// Video items: a Hub button + list + offer popup (Boxity plays the videos, the server counts them).
+videoItems = createVideoItems({
+  profile,
+  net,
+  earn: earnVideoItem,
+  message: (big, small, s, color) => hud.message(big, small, s, color),
+  isCalm: () => flow.area === 'hub' && !shop.isOpen && !hubUi.modalOpen && game.state.phase === 'hub' && profile.data.tutorialDone,
+  onGrant: () => {
+    audio.chime(true)
+    setTimeout(saveNow, 0) // the reward is in the save at once, not after the debounce
+  },
+})
+// Emotes (picked in Boxity's wheel) and chat bubbles (typed in Boxity's chat box).
+const emotes = createEmotes(player)
+player.emoteFx = emotes
+const chatBubble = createChatBubble()
+bloxity.onPlayerEvent((event, data) => {
+  if (event === 'play_emote' && typeof data === 'string') {
+    emotes.play(data)
+    sendEmote(data) // the others play it on this tank's crew too
+  } else if (event === 'stop_emote') {
+    emotes.stop()
+    sendEmote('')
+  } else if (event === 'chat_message_sent' && typeof data === 'string') {
+    chatBubble.say(data)
+    if (flow.area === 'hub') sendChat(data)
+  }
+})
+// Boxity events: the server sends the knob values; Coins are multiplied in profile.addCoins, the sky here.
+let nightFromEvent = false
+onKnobs((k) => {
+  if (k.timeOfDay === 'night') {
+    lighting.setNight(true)
+    nightFromEvent = true
+  } else if (nightFromEvent) {
+    lighting.setNight(false)
+    nightFromEvent = false
+  }
+})
 bloxity.onRespawnRequest(() => {
   if (player.alive) player.damage(9999, null, null, null)
 })
@@ -450,12 +575,15 @@ function playerControls() {
   c.throttle = results ? 0 : mv.z
   c.steer = results ? 0 : -mv.x // D turns right (clockwise seen from above)
   c.mag = results ? 0 : Math.min(1, Math.hypot(mv.x, mv.z))
-  const canFire = game.state.phase !== 'intro' && !results && !inHub
+  const canFire = game.state.phase !== 'intro' && game.state.phase !== 'lobby' && !results && !inHub
   // E in a hub zone uses it (and doesn't also boost); elsewhere E is Speed as usual.
   // Support (R / its slot): asks support.js to fire the item's active part (not in the Hub).
   if (inputState.support) {
     inputState.support = false
-    if (!inHub && !results && player.loadout.support) player.supportReq = true
+    // Free-for-All: the server owns armour, so a repair or a shield would only fool this screen.
+    const blocked = game.state.mode === 'ffa' && (game.state.phase === 'lobby' || FFA.blockedSupport.includes(player.weaponSpec(player.loadout.support ?? '')?.role))
+    if (!inHub && !results && player.loadout.support && !blocked) player.supportReq = true
+    else if (blocked && player.loadout.support) hud.message('NOT HERE', 'Repairs and shields are off in Free-for-All', 1.2, '#ffb36b')
   }
   if (inputState.interact) {
     inputState.interact = false
@@ -539,6 +667,7 @@ let prevTurret = 0
 const camPos = new Vector3()
 
 renderer.setAnimationLoop(() => {
+  if (adPaused) return clock.getDelta() // an ad is playing over the game
   const rawDt = Math.min(clock.getDelta(), 0.1)
   adaptResolution(rawDt)
   game.update(rawDt * game.state.timeScale, rawDt)
@@ -581,6 +710,24 @@ renderer.setAnimationLoop(() => {
   prevTurret = player.turretYaw
   tutorial.update(rawDt)
 
+  // Boxity banners follow the screen that is showing; an emote ends when the tank moves.
+  bloxity.adScreen(game.state.phase === 'results' ? 'results' : game.state.mode === 'ffa' && game.state.phase === 'lobby' ? 'lobby' : flow.area === 'hub' ? (shop.isOpen || hubUi.modalOpen ? 'panel' : 'menu') : 'gameplay')
+  if (emotes.playing) {
+    const v = player.body.linvel()
+    if (Math.hypot(v.x, v.z) > 3 || !player.alive) {
+      emotes.stop()
+      sendEmote('')
+    }
+  }
+  videoItems.tick()
+
+  // Shared Hub: send this tank's pose (the others draw it) and draw theirs.
+  const inHub = flow.area === 'hub'
+  const R = player.model.root
+  sendPose(inHub ? { x: R.position.x, y: R.position.y, z: R.position.z, qx: R.quaternion.x, qy: R.quaternion.y, qz: R.quaternion.z, qw: R.quaternion.w, turret: player.turretYaw, gun: player.gunElev, speed: player.speed, area: 'hub' } : { area: '' }, HUB_PRESENCE.poseHz)
+  remotes.update(rawDt, elapsed, inHub, camera.position)
+  chatBubble.update(player.alive && !shop.isOpen ? project(_aim.copy(player.renderPosition).setY(player.renderPosition.y + 4.2)) : null)
+
   // HUD.
   const impact = isTouchUi() || player.weaponSpec(player.weapon).kind === 'lob' || flow.area === 'hub' ? null : gunImpact()
   hud.update(rawDt, player, {
@@ -590,17 +737,19 @@ renderer.setAnimationLoop(() => {
     reticle: impact ? project(impact) : null,
   })
   hud.labels(
-    [...game.botTanks, game.dummy]
+    [...game.botTanks, game.dummy, ...game.ffa.labelTanks()]
       .filter((t) => t.active)
       .map((t) => ({ id: t.name, name: t.title ?? t.name, boss: !!t.boss, power: t.power, hp: t.hp, max: t.maxHp, lock: lockState(t), screen: t.alive ? project(_aim.copy(t.renderPosition).setY(t.renderPosition.y + 3.4)) : null })),
   )
   if (showFps) {
     fpsAcc += rawDt
     fpsFrames++
+    fpsWorst = Math.max(fpsWorst, rawDt)
     if (fpsAcc > 0.5) {
-      hud.setFps(`${Math.round(fpsFrames / fpsAcc)} FPS · ${Math.round(adaptive.scale * 100)}%`)
+      hud.setFps(`${Math.round(fpsFrames / fpsAcc)} FPS · worst ${Math.round(fpsWorst * 1000)} ms · ${renderer.info.render.calls} draws · ${Math.round(adaptive.scale * 100)}%`)
       fpsAcc = 0
       fpsFrames = 0
+      fpsWorst = 0
     }
   } else hud.setFps('')
 
@@ -619,5 +768,5 @@ window.addEventListener('beforeunload', bloxity.teardown)
 
 if (import.meta.env.DEV) {
   // profile.addCoins(n) / profile.setLevel(line, n) are the test cheats.
-  window.__game = { scene, renderer, camera, player, tanks, game, profile, hub, range, flow, hubUi, shop, fx, weapons, tutorial, adaptive, postfx, stepPhysics, lighting, physics }
+  window.__game = { hud, scene, renderer, camera, player, tanks, game, profile, hub, range, flow, hubUi, shop, fx, weapons, tutorial, adaptive, postfx, stepPhysics, lighting, physics }
 }

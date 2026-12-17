@@ -101,7 +101,7 @@ export function formatCoins(n) {
   return String(n)
 }
 
-export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
+export function createHud({ onSlot, onJump, onDash, onSkip, onContinue, onAd } = {}) {
   const root = el('div', 'hud')
 
   // Centre.
@@ -186,7 +186,7 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
   const results = el(
     'div',
     'results hidden',
-    `<div class="card"><div class="title outlined"></div><div class="sub outlined"></div><div class="stars"></div><div class="rows"></div><div class="total"><span class="outlined">Total</span><span class="amt outlined">${ICON.coin}<b>0</b></span></div><div class="extra outlined"></div><div class="btns"><button class="hubbtn tap" type="button">Hub</button><button class="go tap" type="button"></button></div></div>`,
+    `<div class="card"><div class="title outlined"></div><div class="sub outlined"></div><div class="stars"></div><div class="rows"></div><div class="total"><span class="outlined">Total</span><span class="amt outlined">${ICON.coin}<b>0</b></span></div><div class="extra outlined"></div><button class="adbtn tap hidden" type="button"></button><div class="btns"><button class="hubbtn tap" type="button">Hub</button><button class="go tap" type="button"></button></div></div>`,
   )
   const board = el(
     'div',
@@ -225,6 +225,28 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
       continueResults(action, e.pointerType === 'mouse')
     })
   }
+  // Optional rewarded ad (Boxity plays it): the duel's coins again. r.ad = { coins }.
+  const adBtn = results.querySelector('.adbtn')
+  let adBusy = false
+  adBtn.addEventListener('pointerdown', async (e) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (adBusy || !adBtn.dataset.coins) return
+    adBusy = true
+    adBtn.disabled = true
+    const coins = Number(adBtn.dataset.coins)
+    const ok = await onAd?.(coins)
+    adBusy = false
+    if (ok) {
+      adBtn.dataset.coins = ''
+      adBtn.innerHTML = `${ICON.coin}+${formatCoins(coins)} bonus!`
+      bumpCoins()
+    } else {
+      adBtn.disabled = false
+      adBtn.innerHTML = 'No video right now, try again later'
+      setTimeout(() => adBtn.dataset.coins && (adBtn.innerHTML = `▶ Watch an ad: ${ICON.coin}+${formatCoins(coins)}`), 2200)
+    }
+  })
   // Taps on the backdrop must not reach the game (no stray shots or camera drags).
   results.addEventListener('pointerdown', (e) => e.stopPropagation())
   window.addEventListener('keydown', (e) => {
@@ -250,22 +272,33 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
   // Bot Hunt strip (game.js setHunt): stage, wave, enemies left, the par clock, the revive.
   const huntEl = el('div', 'huntboard hidden', `<span class="stg outlined"></span><span class="wv outlined"></span><span class="left outlined"></span><span class="clk outlined"></span><span class="rev" title="Revive">♥</span>`)
   root.appendChild(huntEl)
+  // Free-for-All strip (ffa.js setFfa): tanks left, the zone clock, your kills; and the zone warning.
+  const ffaEl = el('div', 'huntboard ffaboard hidden', `<span class="stg outlined">FREE-FOR-ALL</span><span class="left outlined"></span><span class="wv outlined"></span><span class="kl outlined"></span>`)
+  root.appendChild(ffaEl)
+  const zoneWarn = el('div', 'zonewarn hidden outlined', 'OUTSIDE THE ZONE')
+  root.appendChild(zoneWarn)
   // Boss health bar (game.js bossBar): under the scoreboard.
   const bossEl = el('div', 'bossbar hidden', `<div class="bname outlined"></div><div class="track"><div class="fill"></div><div class="shield"></div></div>`)
   root.appendChild(bossEl)
-  function placeBoard() {
-    const W = window.innerWidth
-    const bw = board.offsetWidth || 420
-    const bh = board.offsetHeight || 70
-    const left = (W - bw) / 2
+  // The highest top a centred box (bw x bh) can have without covering Boxity's reserved areas.
+  function topFor(bw, bh) {
+    const left = (window.innerWidth - bw) / 2
     let top = 8
     for (const a of reserved) {
       const overlapX = a.left < left + bw && a.left + a.width > left
       const overlapY = a.top < top + bh && a.top + a.height > top
       if (overlapX && overlapY) top = Math.max(top, a.top + a.height + 6)
     }
+    return top
+  }
+  function placeBoard() {
+    const bw = board.offsetWidth || 420
+    const bh = board.offsetHeight || 70
+    const top = topFor(bw, bh)
     board.style.top = `${top}px`
     huntEl.style.top = `${top}px`
+    // The Free-for-All strip is narrower: it often fits beside the reserved areas.
+    ffaEl.style.top = `${topFor(ffaEl.offsetWidth || 360, ffaEl.offsetHeight || 44)}px`
     bossEl.style.top = `${top + (huntEl.classList.contains('hidden') ? bh : huntEl.offsetHeight) + 8}px`
     return board.classList.contains('hidden') ? 0 : top + bh + (bossEl.classList.contains('hidden') ? 0 : bossEl.offsetHeight + 8)
   }
@@ -563,7 +596,11 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
         )
         .join('')
       results.querySelector('.extra').innerHTML = r.winsGained ? `${ICON.trophy}+${r.winsGained} Win` : (r.extra ?? 'Upgrade your tank and try again!')
-      results.querySelector('.go').textContent = r.won ? `Next: ${r.next}` : `Retry ${r.next}`
+      adBtn.disabled = false
+      adBtn.classList.toggle('hidden', !r.ad)
+      adBtn.dataset.coins = r.ad ? String(r.ad.coins) : ''
+      if (r.ad) adBtn.innerHTML = `▶ Watch an ad: ${ICON.coin}+${formatCoins(r.ad.coins)}`
+      results.querySelector('.go').textContent = r.go ?? (r.won ? `Next: ${r.next}` : `Retry ${r.next}`)
       const totalEl = results.querySelector('.total b')
       totalEl.textContent = '0'
       results.classList.remove('hidden')
@@ -705,6 +742,24 @@ export function createHud({ onSlot, onJump, onDash, onSkip, onContinue } = {}) {
         c.classList.toggle('over', t > h.par)
       })
       set('hRev', h.revive, (v) => huntEl.querySelector('.rev').classList.toggle('used', !v))
+    },
+
+    // Free-for-All: { alive, total, zone (text), urgent, kills, outside } | null
+    setFfa(f) {
+      set('fOn', !!f, (v) => {
+        ffaEl.classList.toggle('hidden', !v)
+        placeTutor()
+      })
+      set('fOut', !!f?.outside, (v) => zoneWarn.classList.toggle('hidden', !v))
+      if (!f) return
+      set('fLeft', `${f.alive}/${f.total}`, (v) => (ffaEl.querySelector('.left').textContent = `${v} left`))
+      set('fZone', `${f.zone}|${f.urgent}`, () => {
+        const z = ffaEl.querySelector('.wv')
+        z.textContent = f.zone
+        z.classList.toggle('urgent', !!f.urgent)
+        placeBoard() // its width follows the text
+      })
+      set('fKills', f.kills, (v) => (ffaEl.querySelector('.kl').textContent = `☠ ${v}`))
     },
 
     // { name, hp, max, shield, phases: [fractions], raging } | null

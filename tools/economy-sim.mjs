@@ -14,7 +14,7 @@
 // The simulated player picks its duel level like a sensible player (see choose()), then
 // spends everything on the upgrade with the best Power gain per coin (respecting the Wins
 // gates), and repeats.
-import { BOSS, BOTS, BOT_SCALING, DEFAULT_LOADOUT, ECONOMY, GAME, HUNT, MATCH, UPGRADES } from '../src/config.js'
+import { BOSS, BOTS, BOT_SCALING, DEFAULT_LOADOUT, ECONOMY, GAME, HUNT, MATCH, PAINTS, UPGRADES, WEAPONS } from '../src/config.js'
 import { botCount, botStats, duelLineup, huntStage, isBossLevel, powerRating, statsFor, tierOf } from '../src/loadout.js'
 import { duelReward, huntReward, upgradeCost } from '../src/economy.js'
 
@@ -46,6 +46,12 @@ set(HUNT.reward, 'stage', 'huntPay')
 set(HUNT.reward, 'growth', 'huntPayGrowth')
 // Which modes the simulated player plays: duel (default) | hunt | best (each time it
 // re-chooses: whichever pays more coins per hour, pushing new levels / stages preferred).
+// Collecting: spare coins (upgrades gated or maxed) buy unowned Arsenal items, then paints.
+// Off with --noCollect (upgrades and the best support item only).
+const COLLECT = !process.argv.includes('--noCollect')
+const ARSENAL = Object.entries(WEAPONS).filter(([, w]) => w.price > 0).sort((a, b) => a[1].price - b[1].price)
+const PAINT_LIST = Object.entries(PAINTS).filter(([, p]) => p.cost > 0).sort((a, b) => a[1].cost - b[1].cost)
+const loadoutOf = (st) => ({ ...DEFAULT_LOADOUT, support: st.support })
 const MODE = (() => {
   const i = process.argv.indexOf('--mode')
   return i > 0 ? process.argv[i + 1] : 'duel'
@@ -211,23 +217,48 @@ function hunt(P, S, r) {
 // Spend everything: best Power per coin first, until nothing is affordable.
 function shop(st) {
   let bought = 0
+  // The first support item (a new slot): once one is unlocked by Wins, save up for it.
+  if (!st.support) {
+    const want = ARSENAL.find(([, w]) => w.slot === 'support' && st.wins >= w.wins)
+    if (want) {
+      if (st.coins < want[1].price) return 0
+      st.coins -= want[1].price
+      st.owned.add(want[0])
+      st.support = want[0]
+      bought++
+    }
+  }
   for (;;) {
-    const base = powerRating(statsFor(st.levels))
+    const stats = statsFor(st.levels)
+    const base = powerRating(stats, loadoutOf(st))
     let best = null
     for (const line of LINES) {
       const lv = st.levels[line]
       const cost = upgradeCost(line, lv)
       if (cost === null || cost > st.coins) continue
       if (st.wins < UPGRADES.tierWins[tierOf(lv + 1)]) continue
-      const gain = powerRating(statsFor({ ...st.levels, [line]: lv + 1 })) - base
+      if (UPGRADES.lines[line].slot === 'support' && !st.support) continue // nothing to upgrade yet
+      const gain = powerRating(statsFor({ ...st.levels, [line]: lv + 1 }), loadoutOf(st)) - base
       const value = (gain + 0.5) / cost // +0.5: lines with a tiny Power effect still get bought
       if (!best || value > best.value) best = { line, cost, value }
     }
-    if (!best) return bought
+    if (!best) break
     st.coins -= best.cost
     st.levels[best.line]++
     bought++
   }
+  // Collecting with what's left: the cheapest unowned Arsenal item it may buy, then paints.
+  if (!COLLECT) return bought
+  for (;;) {
+    const next = ARSENAL.find(([id, w]) => !st.owned.has(id) && st.wins >= w.wins) ?? PAINT_LIST.find(([id]) => !st.owned.has(id))
+    if (!next) break
+    const price = next[1].price ?? next[1].cost
+    if (price > st.coins) break
+    st.coins -= price
+    st.owned.add(next[0])
+    bought++
+  }
+  return bought
 }
 
 // Which duel level to fight ({ level, p }), re-chosen whenever the tank or the top level
@@ -277,7 +308,10 @@ function play(seed) {
   const r = rng(seed)
   // top: the highest duel level unlocked (the game's saved round).
   // htop: the highest Bot Hunt stage unlocked.
-  const st = { coins: ECONOMY.tutorialReward, wins: 0, top: 1, htop: 1, levels: Object.fromEntries(LINES.map((l) => [l, 1])), t: 0 }
+  // owned: Arsenal items and paints bought; support: the equipped support item.
+  const st = { coins: ECONOMY.tutorialReward, wins: 0, top: 1, htop: 1, levels: Object.fromEntries(LINES.map((l) => [l, 1])), t: 0, owned: new Set(), support: null }
+  let arsenalAt = null
+  let allAt = null
   const log = [] // per hour
   const tierAt = {} // 'Mk II' -> hours when every line reached it
   let hourStats = { duels: 0, wins: 0, coins: 0, hunts: 0 }
@@ -316,14 +350,16 @@ function play(seed) {
     const minTier = Math.min(...LINES.map((l) => tierOf(st.levels[l])))
     for (let k = 1; k <= minTier; k++) tierAt[UPGRADES.tierNames[k]] ??= st.t / 3600
     if (maxedAt === null && LINES.every((l) => st.levels[l] >= UPGRADES.maxLevel)) maxedAt = st.t / 3600
+    if (arsenalAt === null && ARSENAL.every(([id]) => st.owned.has(id))) arsenalAt = st.t / 3600
+    if (allAt === null && arsenalAt !== null && PAINT_LIST.every(([id]) => st.owned.has(id))) allAt = st.t / 3600
     while (st.t >= nextHour) {
       log.push({ hour: nextHour / 3600, level: `${pick?.mode === 'hunt' ? 'H' : ''}${pick?.level ?? st.top}/${pick?.mode === 'hunt' ? st.htop : st.top}`, wins: st.wins, power: powerRating(statsFor(st.levels)), botPower: powerRating(botStats(st.top)), sumLevels: LINES.reduce((a, l) => a + st.levels[l], 0), ...hourStats })
       hourStats = { duels: 0, wins: 0, coins: 0, hunts: 0 }
       nextHour += 3600
     }
-    if (maxedAt !== null && st.t > (maxedAt + 1) * 3600) break
+    if (maxedAt !== null && st.t > (maxedAt + 1) * 3600 && (!COLLECT || allAt !== null)) break
   }
-  return { maxedAt, tierAt, log, final: st }
+  return { maxedAt, tierAt, log, final: st, arsenalAt, allAt }
 }
 
 // --- Win-chance table ----------------------------------------------------------------------------
@@ -399,6 +435,7 @@ const maxed = runs.map((r) => r.maxedAt)
 console.log(`\nTank Duels economy sim · ${RUNS} players · hit rate ${SKILL} · duelWin ${ECONOMY.duelWin} x${ECONOMY.growth}/lvl · costGrowth ${UPGRADES.costGrowth} · bots x${BOT_SCALING.growth}/lvl, x${BOT_SCALING.perExtraBot}/extra bot · gates ${UPGRADES.tierWins}`)
 console.log(`Everything maxed: median ${fmt(q(maxed, 0.5))} (fastest 10% ${fmt(q(maxed, 0.1))}, slowest 10% ${fmt(q(maxed, 0.9))}; ${maxed.filter((x) => x === null).length} never within ${MAX_HOURS}h)`)
 for (const name of UPGRADES.tierNames.slice(1)) console.log(`  every line at ${name.padEnd(6)}: median ${fmt(q(runs.map((r) => r.tierAt[name]), 0.5))}`)
+if (COLLECT) console.log(`Whole Arsenal owned: median ${fmt(q(runs.map((r) => r.arsenalAt), 0.5))} · + every paint: median ${fmt(q(runs.map((r) => r.allAt), 0.5))}`)
 
 // The median-ish player's hour-by-hour view.
 const mid = runs.slice().sort((a, b) => (a.maxedAt ?? 1e9) - (b.maxedAt ?? 1e9))[Math.floor(RUNS / 2)]
